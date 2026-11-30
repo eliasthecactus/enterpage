@@ -1,0 +1,71 @@
+// enterpage service worker: keeps the app itself available when the server is unreachable.
+// It only caches the page shell, built assets and logos. API data is never served from here:
+// the page keeps its own copy of the last config and knows when it is offline.
+
+const CACHE = 'enterpage-v1';
+const MAX_ASSETS = 40;
+
+self.addEventListener('install', () => self.skipWaiting());
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
+      await self.clients.claim();
+    })(),
+  );
+});
+
+/** Keeps the cache small: old hashed bundles from earlier deployments are dropped first. */
+async function trimAssets(cache) {
+  const keys = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith('/assets/'));
+  for (const req of keys.slice(0, Math.max(0, keys.length - MAX_ASSETS))) await cache.delete(req);
+}
+
+async function networkFirst(request, cacheKey) {
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await fetch(request);
+    if (response.ok) await cache.put(cacheKey ?? request, response.clone());
+    return response;
+  } catch (err) {
+    const cached = await cache.match(cacheKey ?? request);
+    if (cached) return cached;
+    throw err;
+  }
+}
+
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response.ok) {
+    await cache.put(request, response.clone());
+    await trimAssets(cache);
+  }
+  return response;
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Pages: always try the server, fall back to the last start page (same index.html for every route).
+  if (request.mode === 'navigate') {
+    if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return;
+    event.respondWith(networkFirst(request, '/'));
+    return;
+  }
+  // Built files have a content hash in their name, so a cached copy is always correct.
+  if (url.pathname.startsWith('/assets/') || url.pathname === '/favicon.svg') {
+    event.respondWith(cacheFirst(request));
+    return;
+  }
+  if (url.pathname.startsWith('/api/public/assets/')) {
+    event.respondWith(networkFirst(request));
+  }
+  // Everything else (API) goes straight to the network.
+});

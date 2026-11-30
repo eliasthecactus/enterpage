@@ -2,62 +2,158 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   SEARCH_PROVIDERS,
   SEVERITIES,
-  type Bootstrap,
+  type AdminAccessInfo,
   type Category,
+  type HomeData,
   type Link,
   type SiteConfig,
   type StatusInput,
   type StatusMessage,
 } from '../../../shared/schema';
 import { api, ApiError } from '../api';
-import { EditIcon, HomeIcon, PlusIcon, TrashIcon, UpIcon, DownIcon } from '../components/Icons';
+import { EditIcon, HomeIcon, LogoutIcon, PlusIcon, TrashIcon, UpIcon, DownIcon } from '../components/Icons';
 import { LayoutEditor } from '../components/LayoutEditor';
 import { LinkIcon } from '../components/LinkIcon';
 import { Modal } from '../components/Overlay';
-import { SEVERITY_LABELS, StatusCard } from '../components/StatusList';
+import { StatusCard } from '../components/StatusList';
+import { errorText, useT, type Messages } from '../i18n';
 import { navigate } from '../router';
-import { applyAccent, applyTheme } from '../theme';
+import { applyAccent } from '../theme';
 import { formatDateTime, fromLocalInput, moveItem, slugId, toLocalInput } from '../util';
 
-type Tab = 'branding' | 'search' | 'links' | 'status' | 'defaults' | 'backup';
+type Tab = 'branding' | 'search' | 'links' | 'status' | 'defaults' | 'access' | 'backup';
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'branding', label: 'Branding', icon: '🎨' },
-  { id: 'search', label: 'Suche', icon: '🔎' },
-  { id: 'links', label: 'Links', icon: '🔗' },
-  { id: 'status', label: 'Statusmeldungen', icon: '📣' },
-  { id: 'defaults', label: 'Layout und Funktionen', icon: '🧩' },
-  { id: 'backup', label: 'Import und Export', icon: '💾' },
+const TABS: { id: Tab; icon: string }[] = [
+  { id: 'branding', icon: '🎨' },
+  { id: 'search', icon: '🔎' },
+  { id: 'links', icon: '🔗' },
+  { id: 'status', icon: '📣' },
+  { id: 'defaults', icon: '🧩' },
+  { id: 'access', icon: '🔒' },
+  { id: 'backup', icon: '💾' },
 ];
 
-export function Admin({ onUnauthorized }: { onUnauthorized: () => void }) {
+/** Messages are kept as functions of the dictionary, so a language switch translates them too. */
+type Msg = { kind: 'ok' | 'error'; text: (t: Messages) => string };
+
+type Gate = 'checking' | 'login' | 'loggedOut' | 'ready' | 'unreachable';
+
+/** Entry for /admin: checks the session, shows the login form or the admin panel. */
+export function Admin() {
+  const t = useT();
+  const [gate, setGate] = useState<Gate>('checking');
+
+  useEffect(() => {
+    api
+      .get('/api/admin/me')
+      .then(() => setGate('ready'))
+      // 404: no admin account configured, or this IP is not allowed.
+      .catch((err) => setGate(err instanceof ApiError && err.status === 401 ? 'login' : 'unreachable'));
+  }, []);
+
+  useEffect(() => {
+    if (gate === 'ready') return;
+    document.title = t.admin.title;
+    // Brand colour on the login form too.
+    api
+      .get<HomeData>('/api/public/home')
+      .then((d) => applyAccent(d.config.branding.accentColor))
+      .catch(() => undefined);
+  }, [gate, t]);
+
+  if (gate === 'checking') return <div className="center-screen" aria-busy="true" />;
+  if (gate === 'unreachable') {
+    return (
+      <div className="shell center-screen">
+        <div className="group" style={{ justifyItems: 'center' }}>
+          <p>{t.admin.notReachable}</p>
+          <a className="btn" href="/">
+            {t.common.toHome}
+          </a>
+        </div>
+      </div>
+    );
+  }
+  if (gate === 'login' || gate === 'loggedOut') return <AdminLogin loggedOut={gate === 'loggedOut'} onLoggedIn={() => setGate('ready')} />;
+  return <AdminPanel onSessionLost={() => setGate('login')} onLoggedOut={() => setGate('loggedOut')} />;
+}
+
+function AdminLogin({ loggedOut, onLoggedIn }: { loggedOut: boolean; onLoggedIn: () => void }) {
+  const t = useT();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post('/api/admin/login', { username, password });
+      onLoggedIn();
+    } catch (err) {
+      setError(err);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="login-wrap">
+      <form className="card login-card" onSubmit={submit}>
+        <header>
+          <h1>{t.admin.loginTitle}</h1>
+        </header>
+        {loggedOut && !error && <div className="ok-box">{t.login.loggedOut}</div>}
+        {error != null && (
+          <div className="error-box" role="alert">
+            {error instanceof ApiError && error.status === 401 ? t.login.invalidCredentials : errorText(error, t)}
+          </div>
+        )}
+        <label className="field">
+          <span>{t.login.username}</span>
+          <input className="input" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
+        </label>
+        <label className="field">
+          <span>{t.login.password}</span>
+          <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        </label>
+        <button className="btn btn-primary ms-btn" disabled={busy}>
+          {busy ? t.login.signingIn : t.login.signIn}
+        </button>
+        <a className="btn btn-ghost" href="/">
+          {t.common.toHome}
+        </a>
+      </form>
+    </main>
+  );
+}
+
+function AdminPanel({ onSessionLost, onLoggedOut }: { onSessionLost: () => void; onLoggedOut: () => void }) {
+  const t = useT();
   const [saved, setSaved] = useState<SiteConfig | null>(null);
   const [draft, setDraft] = useState<SiteConfig | null>(null);
   const [tab, setTab] = useState<Tab>(() => (window.location.hash.slice(1) as Tab) || 'branding');
-  const [forbidden, setForbidden] = useState(false);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [msg, setMsg] = useState<Msg | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    // Apply the user's theme on direct load of /admin.
-    api
-      .get<Bootstrap>('/api/bootstrap')
-      .then((b) => applyTheme(b.prefs.layout?.theme ?? b.config.defaultLayout.theme))
-      .catch(() => undefined);
     api
       .get<{ config: SiteConfig }>('/api/admin/config')
       .then(({ config }) => {
         setSaved(config);
         setDraft(config);
         applyAccent(config.branding.accentColor);
-        document.title = `Administration · ${config.branding.title}`;
       })
       .catch((err) => {
-        if (err instanceof ApiError && err.status === 401) onUnauthorized();
-        else if (err instanceof ApiError && err.status === 403) setForbidden(true);
-        else setMsg({ kind: 'error', text: (err as Error).message });
+        if (err instanceof ApiError && err.status === 401) onSessionLost();
+        else setMsg({ kind: 'error', text: (tt) => errorText(err, tt) });
       });
-  }, [onUnauthorized]);
+  }, [onSessionLost]);
+
+  useEffect(() => {
+    document.title = saved?.branding.title ? `${t.admin.title} · ${saved.branding.title}` : t.admin.title;
+  }, [saved?.branding.title, t]);
 
   useEffect(() => {
     if (draft) applyAccent(draft.branding.accentColor);
@@ -73,17 +169,7 @@ export function Admin({ onUnauthorized }: { onUnauthorized: () => void }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  if (forbidden) {
-    return (
-      <div className="shell center-screen">
-        <div className="group" style={{ justifyItems: 'center' }}>
-          <p>Für die Administration fehlt dir die Berechtigung.</p>
-          <a className="btn" href="/">Zur Startseite</a>
-        </div>
-      </div>
-    );
-  }
-  if (!draft || !saved) return <div className="center-screen">{msg?.text}</div>;
+  if (!draft || !saved) return <div className="center-screen">{msg?.text(t)}</div>;
 
   const save = async () => {
     setBusy(true);
@@ -92,14 +178,12 @@ export function Admin({ onUnauthorized }: { onUnauthorized: () => void }) {
       const { config } = await api.put<{ config: SiteConfig }>('/api/admin/config', draft);
       setSaved(config);
       setDraft(config);
-      setMsg({ kind: 'ok', text: 'Gespeichert. Die Änderungen sind sofort für alle sichtbar.' });
+      setMsg({ kind: 'ok', text: (tt) => tt.admin.saved });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return onSessionLost();
       setMsg({
         kind: 'error',
-        text:
-          err instanceof ApiError && err.status === 409
-            ? 'Jemand anderes hat die Konfiguration inzwischen geändert. Bitte Seite neu laden (deine Änderungen gehen dabei verloren).'
-            : (err as Error).message,
+        text: (tt) => (err instanceof ApiError && err.status === 409 ? tt.admin.conflict : errorText(err, tt)),
       });
     } finally {
       setBusy(false);
@@ -113,73 +197,83 @@ export function Admin({ onUnauthorized }: { onUnauthorized: () => void }) {
   };
 
   const update = (fn: (c: SiteConfig) => SiteConfig) => setDraft((d) => (d ? fn(d) : d));
-  const configTab = tab !== 'status' && tab !== 'backup';
+  const configTab = tab !== 'status' && tab !== 'backup' && tab !== 'access';
+
+  const logout = async () => {
+    if (dirty && !confirm(t.admin.discardConfirm)) return;
+    await api.post('/api/admin/logout').catch(() => undefined);
+    onLoggedOut();
+  };
 
   return (
     <div className="shell">
       <header className="topbar">
         <div className="brand">
           <div>
-            <div className="brand-title">Administration</div>
-            <div className="brand-sub">{saved.branding.title}</div>
+            <div className="brand-title">{t.admin.title}</div>
+            {saved.branding.title && <div className="brand-sub">{saved.branding.title}</div>}
           </div>
         </div>
         <div className="topbar-actions">
           <button
             className="btn"
             onClick={() => {
-              if (!dirty || confirm('Ungespeicherte Änderungen verwerfen?')) navigate('/');
+              if (!dirty || confirm(t.admin.discardConfirm)) navigate('/');
             }}
           >
-            <HomeIcon size={16} /> Zur Startseite
+            <HomeIcon size={16} /> <span className="hide-sm">{t.common.toHome}</span>
+          </button>
+          <button className="btn btn-ghost" onClick={() => void logout()}>
+            <LogoutIcon size={16} /> <span className="hide-sm">{t.admin.logout}</span>
           </button>
         </div>
       </header>
 
       <div className="admin">
-        <nav className="admin-nav" aria-label="Bereiche">
-          {TABS.map((t) => (
+        <nav className="admin-nav" aria-label={t.admin.navLabel}>
+          {TABS.map((tab_) => (
             <button
-              key={t.id}
-              aria-current={tab === t.id ? 'page' : undefined}
+              key={tab_.id}
+              aria-current={tab === tab_.id ? 'page' : undefined}
               onClick={() => {
-                setTab(t.id);
+                setTab(tab_.id);
                 setMsg(null);
-                history.replaceState(null, '', `#${t.id}`);
+                history.replaceState(null, '', `#${tab_.id}`);
               }}
             >
-              <span aria-hidden>{t.icon}</span> {t.label}
+              <span aria-hidden>{tab_.icon}</span> {t.admin.tabs[tab_.id]}
             </button>
           ))}
         </nav>
 
         <div>
-          {msg && !configTab && <div className={msg.kind === 'ok' ? 'ok-box' : 'error-box'} style={{ marginBottom: 14 }}>{msg.text}</div>}
+          {msg && !configTab && <div className={msg.kind === 'ok' ? 'ok-box' : 'error-box'} style={{ marginBottom: 14 }}>{msg.text(t)}</div>}
           {tab === 'branding' && <BrandingTab config={draft} update={update} onServerConfig={onServerConfig} />}
           {tab === 'search' && <SearchTab config={draft} update={update} />}
           {tab === 'links' && <LinksTab config={draft} update={update} />}
           {tab === 'status' && <StatusTab />}
           {tab === 'defaults' && <DefaultsTab config={draft} update={update} />}
-          {tab === 'backup' && <BackupTab dirty={dirty} onImported={(c) => { setSaved(c); setDraft(c); setMsg({ kind: 'ok', text: 'Import abgeschlossen.' }); }} />}
+          {tab === 'access' && <AccessTab />}
+          {tab === 'backup' && <BackupTab dirty={dirty} onImported={(c) => { setSaved(c); setDraft(c); setMsg({ kind: 'ok', text: (tt) => tt.admin.importDone }); }} />}
 
           {configTab && (
             <div className="savebar">
               <div className="grow">
                 {msg ? (
-                  <span style={{ color: msg.kind === 'ok' ? 'var(--sev-resolved)' : 'var(--sev-outage)' }}>{msg.text}</span>
+                  <span style={{ color: msg.kind === 'ok' ? 'var(--sev-resolved)' : 'var(--sev-outage)' }}>{msg.text(t)}</span>
                 ) : dirty ? (
-                  <strong>Ungespeicherte Änderungen</strong>
+                  <strong>{t.admin.unsaved}</strong>
                 ) : (
                   <span className="muted">
-                    {saved.updatedAt ? `Zuletzt gespeichert ${formatDateTime(new Date(saved.updatedAt))}${saved.updatedBy ? ` von ${saved.updatedBy}` : ''}` : 'Noch keine Änderungen'}
+                    {saved.updatedAt ? t.admin.lastSaved(formatDateTime(new Date(saved.updatedAt), t), saved.updatedBy ?? '') : t.admin.noChanges}
                   </span>
                 )}
               </div>
               <button className="btn" disabled={!dirty || busy} onClick={() => { setDraft(saved); setMsg(null); }}>
-                Verwerfen
+                {t.admin.discard}
               </button>
               <button className="btn btn-primary" disabled={!dirty || busy} onClick={save}>
-                {busy ? 'Speichern …' : 'Speichern'}
+                {busy ? t.admin.saving : t.admin.save}
               </button>
             </div>
           )}
@@ -194,6 +288,8 @@ type TabProps = { config: SiteConfig; update: (fn: (c: SiteConfig) => SiteConfig
 // ---------------------------------------------------------------- Branding
 
 function BrandingTab({ config, update, onServerConfig }: TabProps & { onServerConfig: (c: SiteConfig) => void }) {
+  const t = useT();
+  const tb = t.admin.branding;
   const b = config.branding;
   const set = <K extends keyof SiteConfig['branding']>(k: K, v: SiteConfig['branding'][K]) =>
     update((c) => ({ ...c, branding: { ...c.branding, [k]: v } }));
@@ -201,26 +297,30 @@ function BrandingTab({ config, update, onServerConfig }: TabProps & { onServerCo
   return (
     <section className="card panel">
       <header>
-        <h2>Branding</h2>
-        <p>Titel, Logo und Farben der Startseite.</p>
+        <h2>{t.admin.tabs.branding}</h2>
+        <p>
+          {tb.intro} {t.admin.contentNote}
+        </p>
       </header>
       <div className="form-grid">
         <label className="field">
-          <span>Titel</span>
+          <span>{t.common.title}</span>
           <input className="input" value={b.title} maxLength={80} onChange={(e) => set('title', e.target.value)} />
+          <small>{tb.titleHint}</small>
         </label>
         <label className="field">
-          <span>Browser-Tab-Titel</span>
-          <input className="input" value={b.pageTitle} maxLength={80} onChange={(e) => set('pageTitle', e.target.value)} />
+          <span>{tb.pageTitle}</span>
+          <input className="input" value={b.pageTitle} maxLength={80} placeholder={b.title || t.common.defaultPageTitle} onChange={(e) => set('pageTitle', e.target.value)} />
+          <small>{tb.pageTitleHint}</small>
         </label>
         <label className="field full">
-          <span>Untertitel</span>
+          <span>{tb.subtitle}</span>
           <input className="input" value={b.subtitle} maxLength={160} onChange={(e) => set('subtitle', e.target.value)} />
         </label>
         <label className="field">
-          <span>Akzentfarbe</span>
+          <span>{tb.accent}</span>
           <div className="color-row">
-            <input type="color" value={b.accentColor} onChange={(e) => set('accentColor', e.target.value)} aria-label="Farbwähler" />
+            <input type="color" value={b.accentColor} onChange={(e) => set('accentColor', e.target.value)} aria-label={tb.colorPicker} />
             <input
               className="input"
               value={b.accentColor}
@@ -230,19 +330,19 @@ function BrandingTab({ config, update, onServerConfig }: TabProps & { onServerCo
           </div>
         </label>
         <div className="field">
-          <span>Kopfbereich</span>
+          <span>{tb.header}</span>
           <label className="check">
-            <input type="checkbox" checked={b.showGreeting} onChange={(e) => set('showGreeting', e.target.checked)} /> Begrüssung erlauben
+            <input type="checkbox" checked={b.showGreeting} onChange={(e) => set('showGreeting', e.target.checked)} /> {tb.allowGreeting}
           </label>
           <label className="check">
-            <input type="checkbox" checked={b.showClock} onChange={(e) => set('showClock', e.target.checked)} /> Datum und Uhrzeit erlauben
+            <input type="checkbox" checked={b.showClock} onChange={(e) => set('showClock', e.target.checked)} /> {tb.allowClock}
           </label>
         </div>
         <LogoSlot variant="light" has={b.hasLogoLight} version={config.revision} onServerConfig={onServerConfig} />
         <LogoSlot variant="dark" has={b.hasLogoDark} version={config.revision} onServerConfig={onServerConfig} />
         <label className="field full">
-          <span>Fusszeile</span>
-          <textarea className="textarea" value={b.footerText} maxLength={300} onChange={(e) => set('footerText', e.target.value)} placeholder="z. B. IT-Support: intern 1234" />
+          <span>{tb.footer}</span>
+          <textarea className="textarea" value={b.footerText} maxLength={300} onChange={(e) => set('footerText', e.target.value)} placeholder={tb.footerPlaceholder} />
         </label>
       </div>
     </section>
@@ -250,14 +350,16 @@ function BrandingTab({ config, update, onServerConfig }: TabProps & { onServerCo
 }
 
 function LogoSlot({ variant, has, version, onServerConfig }: { variant: 'light' | 'dark'; has: boolean; version: number; onServerConfig: (c: SiteConfig) => void }) {
-  const [err, setErr] = useState('');
+  const t = useT();
+  const tb = t.admin.branding;
+  const [err, setErr] = useState<((t: Messages) => string) | null>(null);
   const [busy, setBusy] = useState(false);
   const name = `logo-${variant}`;
 
   const upload = async (file: File) => {
-    setErr('');
+    setErr(null);
     if (file.size > 512 * 1024) {
-      setErr('Datei ist grösser als 512 KB');
+      setErr(() => (tt: Messages) => tt.admin.branding.fileTooLarge);
       return;
     }
     setBusy(true);
@@ -265,7 +367,8 @@ function LogoSlot({ variant, has, version, onServerConfig }: { variant: 'light' 
       const { config } = await api.put<{ config: SiteConfig }>(`/api/admin/assets/${name}`, file, file.type || 'image/png');
       onServerConfig(config);
     } catch (e) {
-      setErr((e as Error).message);
+      // 400 here means "not an image".
+      setErr(() => (tt: Messages) => (e instanceof ApiError && e.status === 400 ? tt.errors.unsupportedImage : errorText(e, tt)));
     } finally {
       setBusy(false);
     }
@@ -277,7 +380,7 @@ function LogoSlot({ variant, has, version, onServerConfig }: { variant: 'light' 
       const { config } = await api.del<{ config: SiteConfig }>(`/api/admin/assets/${name}`);
       onServerConfig(config);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(() => (tt: Messages) => errorText(e, tt));
     } finally {
       setBusy(false);
     }
@@ -285,13 +388,13 @@ function LogoSlot({ variant, has, version, onServerConfig }: { variant: 'light' 
 
   return (
     <div className="logo-slot">
-      <strong>{variant === 'light' ? 'Logo für hellen Modus' : 'Logo für dunklen Modus'}</strong>
+      <strong>{variant === 'light' ? tb.logoLight : tb.logoDark}</strong>
       <div className={`logo-preview ${variant}`}>
-        {has ? <img src={`/api/public/assets/${name}?v=${version}`} alt="" /> : <span style={{ fontSize: 13 }}>Kein Logo</span>}
+        {has ? <img src={`/api/public/assets/${name}?v=${version}`} alt="" /> : <span style={{ fontSize: 13 }}>{tb.noLogo}</span>}
       </div>
       <div className="toolbar">
         <label className="btn btn-sm">
-          {has ? 'Ersetzen' : 'Hochladen'}
+          {has ? tb.replace : tb.upload}
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -306,12 +409,14 @@ function LogoSlot({ variant, has, version, onServerConfig }: { variant: 'light' 
         </label>
         {has && (
           <button className="btn btn-sm btn-danger" onClick={remove} disabled={busy}>
-            Entfernen
+            {tb.remove}
           </button>
         )}
       </div>
-      <small className="faint">PNG, JPG, WebP oder SVG, max. 512 KB. {variant === 'dark' ? 'Ohne dunkles Logo wird das helle verwendet.' : ''}</small>
-      {err && <div className="error-box">{err}</div>}
+      <small className="faint">
+        {tb.logoHint} {variant === 'dark' ? tb.darkFallback : ''}
+      </small>
+      {err && <div className="error-box">{err(t)}</div>}
     </div>
   );
 }
@@ -319,20 +424,22 @@ function LogoSlot({ variant, has, version, onServerConfig }: { variant: 'light' 
 // ---------------------------------------------------------------- Search
 
 function SearchTab({ config, update }: TabProps) {
+  const t = useT();
+  const ts = t.admin.search;
   const s = config.search;
   const set = (patch: Partial<SiteConfig['search']>) => update((c) => ({ ...c, search: { ...c.search, ...patch } }));
   return (
     <section className="card panel">
       <header>
-        <h2>Suche</h2>
-        <p>Die Suche läuft direkt im Browser. Der Server sieht die Suchbegriffe nicht.</p>
+        <h2>{t.admin.tabs.search}</h2>
+        <p>{ts.intro}</p>
       </header>
       <div className="form-grid">
         <label className="check full">
-          <input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Suchfeld anzeigen
+          <input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> {ts.show}
         </label>
         <label className="field">
-          <span>Anbieter</span>
+          <span>{ts.provider}</span>
           <select
             className="select"
             value={s.provider}
@@ -344,23 +451,24 @@ function SearchTab({ config, update }: TabProps) {
             <option value="google">Google</option>
             <option value="bing">Bing</option>
             <option value="duckduckgo">DuckDuckGo</option>
-            <option value="custom">Eigene URL-Vorlage</option>
+            <option value="custom">{ts.custom}</option>
           </select>
         </label>
         <label className="field">
-          <span>URL-Vorlage</span>
+          <span>{ts.template}</span>
           <input className="input" value={s.urlTemplate} disabled={s.provider !== 'custom'} onChange={(e) => set({ urlTemplate: e.target.value })} />
-          <small>{'{query}'} wird durch den Suchbegriff ersetzt.</small>
+          <small>{ts.templateHint}</small>
         </label>
         <label className="field full">
-          <span>Platzhalter</span>
-          <input className="input" value={s.placeholder} maxLength={120} onChange={(e) => set({ placeholder: e.target.value })} />
+          <span>{ts.placeholder}</span>
+          <input className="input" value={s.placeholder} maxLength={120} placeholder={t.search.placeholder} onChange={(e) => set({ placeholder: e.target.value })} />
+          <small>{ts.placeholderHint}</small>
         </label>
         <label className="check">
-          <input type="checkbox" checked={s.openInNewTab} onChange={(e) => set({ openInNewTab: e.target.checked })} /> Suchergebnisse in neuem Tab öffnen
+          <input type="checkbox" checked={s.openInNewTab} onChange={(e) => set({ openInNewTab: e.target.checked })} /> {ts.newTab}
         </label>
         <label className="check">
-          <input type="checkbox" checked={s.suggestLinks} onChange={(e) => set({ suggestLinks: e.target.checked })} /> Passende interne Links vorschlagen
+          <input type="checkbox" checked={s.suggestLinks} onChange={(e) => set({ suggestLinks: e.target.checked })} /> {ts.suggest}
         </label>
       </div>
     </section>
@@ -370,6 +478,8 @@ function SearchTab({ config, update }: TabProps) {
 // ---------------------------------------------------------------- Links
 
 function LinksTab({ config, update }: TabProps) {
+  const t = useT();
+  const tl = t.admin.links;
   const [editing, setEditing] = useState<{ catId: string; link: Link | null } | null>(null);
   const cats = config.categories;
   const setCats = (fn: (c: Category[]) => Category[]) => update((c) => ({ ...c, categories: fn(c.categories) }));
@@ -392,28 +502,30 @@ function LinksTab({ config, update }: TabProps) {
   return (
     <section className="card panel">
       <header>
-        <h2>Links</h2>
-        <p>Kategorien und Links, die alle Mitarbeitenden sehen. Die Reihenfolge hier ist der Standard.</p>
+        <h2>{t.admin.tabs.links}</h2>
+        <p>
+          {tl.intro} {t.admin.contentNote}
+        </p>
       </header>
 
       {cats.map((c, ci) => (
         <div className="admin-cat" key={c.id}>
           <div className="admin-cat-head">
-            <input className="input icon-input" value={c.icon} maxLength={16} placeholder="🙂" aria-label="Icon der Kategorie" onChange={(e) => patchCat(c.id, { icon: e.target.value })} />
-            <input className="input" value={c.title} maxLength={80} aria-label="Titel der Kategorie" onChange={(e) => patchCat(c.id, { title: e.target.value })} />
+            <input className="input icon-input" value={c.icon} maxLength={16} placeholder="🙂" aria-label={tl.catIcon} onChange={(e) => patchCat(c.id, { icon: e.target.value })} />
+            <input className="input" value={c.title} maxLength={80} aria-label={tl.catTitle} onChange={(e) => patchCat(c.id, { title: e.target.value })} />
             <span className="grow" style={{ flex: 1 }} />
             <div className="row-actions">
-              <button className="icon-btn" disabled={ci === 0} onClick={() => setCats((cs) => moveItem(cs, ci, -1))} aria-label="Kategorie nach oben">
+              <button className="icon-btn" disabled={ci === 0} onClick={() => setCats((cs) => moveItem(cs, ci, -1))} aria-label={tl.catUp}>
                 <UpIcon size={16} />
               </button>
-              <button className="icon-btn" disabled={ci === cats.length - 1} onClick={() => setCats((cs) => moveItem(cs, ci, 1))} aria-label="Kategorie nach unten">
+              <button className="icon-btn" disabled={ci === cats.length - 1} onClick={() => setCats((cs) => moveItem(cs, ci, 1))} aria-label={tl.catDown}>
                 <DownIcon size={16} />
               </button>
               <button
                 className="icon-btn btn-danger"
-                aria-label="Kategorie löschen"
+                aria-label={tl.catDelete}
                 onClick={() => {
-                  if (c.links.length === 0 || confirm(`Kategorie "${c.title}" mit ${c.links.length} Links löschen?`)) {
+                  if (c.links.length === 0 || confirm(tl.catDeleteConfirm(c.title, c.links.length))) {
                     setCats((cs) => cs.filter((x) => x.id !== c.id));
                   }
                 }}
@@ -431,16 +543,16 @@ function LinksTab({ config, update }: TabProps) {
                   <div className="url">{l.url}</div>
                 </div>
                 <div className="row-actions">
-                  <button className="icon-btn" disabled={li === 0} onClick={() => patchCat(c.id, { links: moveItem(c.links, li, -1) })} aria-label="Nach oben">
+                  <button className="icon-btn" disabled={li === 0} onClick={() => patchCat(c.id, { links: moveItem(c.links, li, -1) })} aria-label={t.common.moveUp}>
                     <UpIcon size={16} />
                   </button>
-                  <button className="icon-btn" disabled={li === c.links.length - 1} onClick={() => patchCat(c.id, { links: moveItem(c.links, li, 1) })} aria-label="Nach unten">
+                  <button className="icon-btn" disabled={li === c.links.length - 1} onClick={() => patchCat(c.id, { links: moveItem(c.links, li, 1) })} aria-label={t.common.moveDown}>
                     <DownIcon size={16} />
                   </button>
-                  <button className="icon-btn" onClick={() => setEditing({ catId: c.id, link: l })} aria-label={`${l.title} bearbeiten`}>
+                  <button className="icon-btn" onClick={() => setEditing({ catId: c.id, link: l })} aria-label={tl.editLink(l.title)}>
                     <EditIcon size={16} />
                   </button>
-                  <button className="icon-btn btn-danger" onClick={() => patchCat(c.id, { links: c.links.filter((x) => x.id !== l.id) })} aria-label={`${l.title} löschen`}>
+                  <button className="icon-btn btn-danger" onClick={() => patchCat(c.id, { links: c.links.filter((x) => x.id !== l.id) })} aria-label={tl.deleteLink(l.title)}>
                     <TrashIcon size={16} />
                   </button>
                 </div>
@@ -448,7 +560,7 @@ function LinksTab({ config, update }: TabProps) {
             ))}
             <li>
               <button className="btn btn-sm btn-ghost" onClick={() => setEditing({ catId: c.id, link: null })}>
-                <PlusIcon size={15} /> Link hinzufügen
+                <PlusIcon size={15} /> {tl.addLink}
               </button>
             </li>
           </ul>
@@ -456,8 +568,8 @@ function LinksTab({ config, update }: TabProps) {
       ))}
 
       <div>
-        <button className="btn" onClick={() => setCats((cs) => [...cs, { id: slugId('kategorie'), title: 'Neue Kategorie', icon: '', links: [] }])}>
-          <PlusIcon size={16} /> Kategorie hinzufügen
+        <button className="btn" onClick={() => setCats((cs) => [...cs, { id: slugId('kategorie'), title: tl.newCategory, icon: '', links: [] }])}>
+          <PlusIcon size={16} /> {tl.addCategory}
         </button>
       </div>
 
@@ -475,6 +587,8 @@ function LinksTab({ config, update }: TabProps) {
 }
 
 function LinkForm(props: { categories: Category[]; catId: string; link: Link | null; onCancel: () => void; onSave: (catId: string, link: Link) => void }) {
+  const t = useT();
+  const tl = t.admin.links;
   const [catId, setCatId] = useState(props.catId);
   const [l, setL] = useState<Link>(
     props.link ?? { id: '', title: '', url: 'https://', description: '', icon: '', keywords: [], openInNewTab: false },
@@ -488,7 +602,7 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
       const u = new URL(l.url.trim());
       if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error();
     } catch {
-      setErr('Bitte eine gültige http- oder https-Adresse eingeben.');
+      setErr(tl.invalidUrl);
       return;
     }
     props.onSave(catId, {
@@ -502,36 +616,36 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
 
   return (
     <Modal
-      title={props.link ? 'Link bearbeiten' : 'Neuer Link'}
+      title={props.link ? tl.formEdit : tl.formNew}
       onClose={props.onCancel}
       footer={
         <>
-          <button className="btn" onClick={props.onCancel}>Abbrechen</button>
-          <button className="btn btn-primary" type="submit" form="link-form">Übernehmen</button>
+          <button className="btn" onClick={props.onCancel}>{t.common.cancel}</button>
+          <button className="btn btn-primary" type="submit" form="link-form">{t.common.apply}</button>
         </>
       }
     >
       <form id="link-form" onSubmit={submit} className="group">
         <label className="field">
-          <span>Titel</span>
+          <span>{t.common.title}</span>
           <input className="input" value={l.title} maxLength={80} required autoFocus onChange={(e) => setL({ ...l, title: e.target.value })} />
         </label>
         <label className="field">
-          <span>Adresse (URL)</span>
+          <span>{tl.url}</span>
           <input className="input" value={l.url} required onChange={(e) => setL({ ...l, url: e.target.value })} />
         </label>
         <label className="field">
-          <span>Beschreibung</span>
+          <span>{tl.description}</span>
           <input className="input" value={l.description} maxLength={200} onChange={(e) => setL({ ...l, description: e.target.value })} />
         </label>
         <div className="form-grid">
           <label className="field">
-            <span>Icon</span>
-            <input className="input" value={l.icon} maxLength={500} placeholder="Emoji oder https://…/icon.png" onChange={(e) => setL({ ...l, icon: e.target.value })} />
-            <small>Leer lassen für das Favicon der Seite.</small>
+            <span>{tl.icon}</span>
+            <input className="input" value={l.icon} maxLength={500} placeholder={tl.iconPlaceholder} onChange={(e) => setL({ ...l, icon: e.target.value })} />
+            <small>{tl.iconHint}</small>
           </label>
           <label className="field">
-            <span>Kategorie</span>
+            <span>{tl.category}</span>
             <select className="select" value={catId} onChange={(e) => setCatId(e.target.value)}>
               {props.categories.map((c) => (
                 <option key={c.id} value={c.id}>{c.title}</option>
@@ -540,11 +654,11 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
           </label>
         </div>
         <label className="field">
-          <span>Stichworte für die Suche</span>
-          <input className="input" value={keywords} placeholder="z. B. ferien, spesen" onChange={(e) => setKeywords(e.target.value)} />
+          <span>{tl.keywords}</span>
+          <input className="input" value={keywords} placeholder={tl.keywordsPlaceholder} onChange={(e) => setKeywords(e.target.value)} />
         </label>
         <label className="check">
-          <input type="checkbox" checked={l.openInNewTab} onChange={(e) => setL({ ...l, openInNewTab: e.target.checked })} /> In neuem Tab öffnen
+          <input type="checkbox" checked={l.openInNewTab} onChange={(e) => setL({ ...l, openInNewTab: e.target.checked })} /> {tl.newTab}
         </label>
         {err && <div className="error-box">{err}</div>}
       </form>
@@ -554,22 +668,24 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
 
 // ---------------------------------------------------------------- Status
 
-function statusState(m: StatusMessage, now = Date.now()) {
-  if (m.startsAt && Date.parse(m.startsAt) > now) return { cls: 'state-planned', label: 'Geplant' };
-  if (m.endsAt && Date.parse(m.endsAt) <= now) return { cls: 'state-ended', label: 'Beendet' };
-  return { cls: 'state-active', label: 'Aktiv' };
+function statusState(m: StatusMessage, now = Date.now()): 'planned' | 'ended' | 'active' {
+  if (m.startsAt && Date.parse(m.startsAt) > now) return 'planned';
+  if (m.endsAt && Date.parse(m.endsAt) <= now) return 'ended';
+  return 'active';
 }
 
 function StatusTab() {
+  const t = useT();
+  const tst = t.admin.status;
   const [list, setList] = useState<StatusMessage[] | null>(null);
   const [editing, setEditing] = useState<StatusMessage | 'new' | null>(null);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState<unknown>(null);
 
   const load = () =>
     api
       .get<{ status: StatusMessage[] }>('/api/admin/status')
       .then((r) => setList(r.status))
-      .catch((e) => setErr((e as Error).message));
+      .catch((e) => setErr(e));
 
   useEffect(() => {
     void load();
@@ -591,7 +707,7 @@ function StatusTab() {
       await api.put(`/api/admin/status/${m.id}`, { ...toInput(m), endsAt: new Date().toISOString() });
       await load();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(e);
     }
   };
 
@@ -601,42 +717,42 @@ function StatusTab() {
       await api.put(`/api/admin/status/${m.id}`, { ...toInput(m), severity: 'resolved', dismissible: true, endsAt: end });
       await load();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(e);
     }
   };
 
   const remove = async (m: StatusMessage) => {
-    if (!confirm(`Meldung "${m.title}" endgültig löschen?`)) return;
+    if (!confirm(tst.deleteConfirm(m.title))) return;
     try {
       await api.del(`/api/admin/status/${m.id}`);
       await load();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(e);
     }
   };
 
   return (
     <section className="card panel">
       <header>
-        <h2>Statusmeldungen</h2>
-        <p>Änderungen wirken sofort. Die Startseite holt Meldungen jede Minute neu.</p>
+        <h2>{t.admin.tabs.status}</h2>
+        <p>{tst.intro}</p>
       </header>
       <div className="toolbar">
         <button className="btn btn-primary" onClick={() => setEditing('new')}>
-          <PlusIcon size={16} /> Neue Meldung
+          <PlusIcon size={16} /> {tst.add}
         </button>
       </div>
-      {err && <div className="error-box">{err}</div>}
-      {list && list.length === 0 && <div className="empty-hint">Noch keine Meldungen erfasst.</div>}
+      {err != null && <div className="error-box">{errorText(err, t)}</div>}
+      {list && list.length === 0 && <div className="empty-hint">{tst.empty}</div>}
       {list && list.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
           <table className="table">
             <thead>
               <tr>
-                <th>Meldung</th>
-                <th>Zeitraum</th>
-                <th>Status</th>
-                <th aria-label="Aktionen" />
+                <th>{tst.colMessage}</th>
+                <th>{tst.colPeriod}</th>
+                <th>{tst.colState}</th>
+                <th aria-label={tst.colActions} />
               </tr>
             </thead>
             <tbody>
@@ -647,34 +763,34 @@ function StatusTab() {
                     <td>
                       <strong>{m.title}</strong>
                       <div className="muted" style={{ fontSize: 13 }}>
-                        {SEVERITY_LABELS[m.severity]}
-                        {m.service ? ` · ${m.service}` : ''} · erfasst von {m.createdBy}
+                        {t.status.severity[m.severity]}
+                        {m.service ? ` · ${m.service}` : ''} · {tst.createdBy(m.createdBy)}
                       </div>
                     </td>
                     <td className="muted" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
-                      {m.startsAt ? formatDateTime(new Date(m.startsAt)) : 'sofort'}
+                      {m.startsAt ? formatDateTime(new Date(m.startsAt), t) : tst.immediately}
                       <br />
-                      {m.endsAt ? `bis ${formatDateTime(new Date(m.endsAt))}` : 'ohne Ende'}
+                      {m.endsAt ? tst.until(formatDateTime(new Date(m.endsAt), t)) : tst.noEnd}
                     </td>
                     <td>
-                      <span className={`state ${st.cls}`}>{st.label}</span>
+                      <span className={`state state-${st}`}>{tst[st]}</span>
                     </td>
                     <td>
                       <div className="row-actions" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                        {st.label === 'Aktiv' && m.severity !== 'resolved' && (
-                          <button className="btn btn-sm" onClick={() => markResolved(m)} title="Als behoben anzeigen, verschwindet nach 4 Stunden">
-                            Behoben
+                        {st === 'active' && m.severity !== 'resolved' && (
+                          <button className="btn btn-sm" onClick={() => markResolved(m)} title={tst.resolveHint}>
+                            {tst.resolve}
                           </button>
                         )}
-                        {st.label !== 'Beendet' && (
+                        {st !== 'ended' && (
                           <button className="btn btn-sm" onClick={() => endNow(m)}>
-                            Beenden
+                            {tst.end}
                           </button>
                         )}
-                        <button className="icon-btn" onClick={() => setEditing(m)} aria-label="Bearbeiten">
+                        <button className="icon-btn" onClick={() => setEditing(m)} aria-label={t.common.edit}>
                           <EditIcon size={16} />
                         </button>
-                        <button className="icon-btn btn-danger" onClick={() => remove(m)} aria-label="Löschen">
+                        <button className="icon-btn btn-danger" onClick={() => remove(m)} aria-label={t.common.delete}>
                           <TrashIcon size={16} />
                         </button>
                       </div>
@@ -704,26 +820,28 @@ function StatusForm({ initial, onCancel, onSaved }: { initial: StatusMessage | n
   const [s, setS] = useState<StatusInput>(
     initial ?? { severity: 'outage', title: '', body: '', service: '', startsAt: null, endsAt: null, pinned: false, dismissible: true },
   );
-  const [err, setErr] = useState('');
+  const t = useT();
+  const tst = t.admin.status;
+  const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setErr('');
+    setErr(null);
     try {
       if (initial) await api.put(`/api/admin/status/${initial.id}`, s);
       else await api.post('/api/admin/status', s);
       onSaved();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(e2);
       setBusy(false);
     }
   };
 
   const preview: StatusMessage = {
     ...s,
-    title: s.title || 'Titel der Meldung',
+    title: s.title || tst.previewTitle,
     id: 'preview',
     createdAt: initial?.createdAt ?? new Date().toISOString(),
     createdBy: '',
@@ -733,13 +851,13 @@ function StatusForm({ initial, onCancel, onSaved }: { initial: StatusMessage | n
 
   return (
     <Modal
-      title={initial ? 'Meldung bearbeiten' : 'Neue Meldung'}
+      title={initial ? tst.formEdit : tst.formNew}
       onClose={onCancel}
       footer={
         <>
-          <button className="btn" onClick={onCancel}>Abbrechen</button>
+          <button className="btn" onClick={onCancel}>{t.common.cancel}</button>
           <button className="btn btn-primary" type="submit" form="status-form" disabled={busy}>
-            {initial ? 'Speichern' : 'Veröffentlichen'}
+            {initial ? t.admin.save : tst.publish}
           </button>
         </>
       }
@@ -747,54 +865,53 @@ function StatusForm({ initial, onCancel, onSaved }: { initial: StatusMessage | n
       <form id="status-form" onSubmit={submit} className="group">
         <div className="form-grid">
           <label className="field">
-            <span>Schweregrad</span>
+            <span>{tst.severity}</span>
             <select className="select" value={s.severity} onChange={(e) => setS({ ...s, severity: e.target.value as StatusInput['severity'] })}>
               {SEVERITIES.map((v) => (
-                <option key={v} value={v}>{SEVERITY_LABELS[v]}</option>
+                <option key={v} value={v}>{t.status.severity[v]}</option>
               ))}
             </select>
           </label>
           <label className="field">
-            <span>Betroffener Dienst</span>
-            <input className="input" value={s.service} maxLength={80} placeholder="z. B. ERP" onChange={(e) => setS({ ...s, service: e.target.value })} />
+            <span>{tst.service}</span>
+            <input className="input" value={s.service} maxLength={80} placeholder={tst.servicePlaceholder} onChange={(e) => setS({ ...s, service: e.target.value })} />
           </label>
         </div>
         <label className="field">
-          <span>Titel</span>
+          <span>{t.common.title}</span>
           <input className="input" value={s.title} maxLength={120} required autoFocus onChange={(e) => setS({ ...s, title: e.target.value })} />
         </label>
         <label className="field">
-          <span>Text</span>
-          <textarea className="textarea" value={s.body} maxLength={2000} onChange={(e) => setS({ ...s, body: e.target.value })} placeholder="Was ist betroffen, was sollen Mitarbeitende tun, wann gibt es ein Update?" />
-          <small>Reiner Text. Links (https://…) werden automatisch klickbar.</small>
+          <span>{tst.text}</span>
+          <textarea className="textarea" value={s.body} maxLength={2000} onChange={(e) => setS({ ...s, body: e.target.value })} placeholder={tst.textPlaceholder} />
+          <small>{tst.textHint}</small>
         </label>
         <div className="form-grid">
           <label className="field">
-            <span>Beginn</span>
+            <span>{tst.start}</span>
             <input className="input" type="datetime-local" value={toLocalInput(s.startsAt)} onChange={(e) => setS({ ...s, startsAt: fromLocalInput(e.target.value) })} />
-            <small>Leer: sofort sichtbar</small>
+            <small>{tst.startHint}</small>
           </label>
           <label className="field">
-            <span>Ende</span>
+            <span>{tst.endLabel}</span>
             <input className="input" type="datetime-local" value={toLocalInput(s.endsAt)} onChange={(e) => setS({ ...s, endsAt: fromLocalInput(e.target.value) })} />
-            <small>Leer: bis manuell beendet</small>
+            <small>{tst.endHint}</small>
           </label>
         </div>
         <label className="check">
-          <input type="checkbox" checked={s.pinned} onChange={(e) => setS({ ...s, pinned: e.target.checked })} /> Oben anheften
+          <input type="checkbox" checked={s.pinned} onChange={(e) => setS({ ...s, pinned: e.target.checked })} /> {tst.pin}
         </label>
         <label className="check">
           <input type="checkbox" checked={s.severity !== 'outage' && s.dismissible} disabled={s.severity === 'outage'} onChange={(e) => setS({ ...s, dismissible: e.target.checked })} />
           <span>
-            Mitarbeitende dürfen die Meldung ausblenden{' '}
-            {s.severity === 'outage' && <span className="faint">(bei Störungen nicht möglich)</span>}
+            {tst.dismissible} {s.severity === 'outage' && <span className="faint">{tst.notForOutage}</span>}
           </span>
         </label>
         <div className="field">
-          <span>Vorschau</span>
+          <span>{tst.preview}</span>
           <StatusCard m={preview} />
         </div>
-        {err && <div className="error-box">{err}</div>}
+        {err != null && <div className="error-box">{errorText(err, t)}</div>}
       </form>
     </Modal>
   );
@@ -803,57 +920,77 @@ function StatusForm({ initial, onCancel, onSaved }: { initial: StatusMessage | n
 // ---------------------------------------------------------------- Defaults & features
 
 function DefaultsTab({ config, update }: TabProps) {
+  const t = useT();
+  const td = t.admin.defaults;
   const f = config.features;
   const setF = (patch: Partial<SiteConfig['features']>) => update((c) => ({ ...c, features: { ...c.features, ...patch } }));
   return (
     <section className="card panel">
       <header>
-        <h2>Layout und Funktionen</h2>
-        <p>Das Standard-Layout gilt für alle, die nichts angepasst haben, und beim Zurücksetzen.</p>
+        <h2>{t.admin.tabs.defaults}</h2>
+        <p>{td.intro}</p>
       </header>
       <div className="group">
-        <h3 className="section-title" style={{ margin: 0 }}>Funktionen</h3>
+        <h3 className="section-title" style={{ margin: 0 }}>{td.features}</h3>
         <label className="check">
-          <input type="checkbox" checked={f.allowCustomLayout} onChange={(e) => setF({ allowCustomLayout: e.target.checked })} /> Mitarbeitende dürfen ihr Layout anpassen
+          <input type="checkbox" checked={f.allowCustomLayout} onChange={(e) => setF({ allowCustomLayout: e.target.checked })} /> {td.allowLayout}
         </label>
         <label className="check">
-          <input type="checkbox" checked={f.allowPersonalLinks} onChange={(e) => setF({ allowPersonalLinks: e.target.checked })} /> Eigene Links erlauben
+          <input type="checkbox" checked={f.allowPersonalLinks} onChange={(e) => setF({ allowPersonalLinks: e.target.checked })} /> {td.allowPersonal}
         </label>
         <label className="check">
-          <input type="checkbox" checked={f.showAllClear} onChange={(e) => setF({ showAllClear: e.target.checked })} /> "Alle Systeme in Betrieb" anzeigen, wenn keine Meldung aktiv ist
+          <input type="checkbox" checked={f.showAllClear} onChange={(e) => setF({ showAllClear: e.target.checked })} /> {td.showAllClear}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={f.onboarding} onChange={(e) => setF({ onboarding: e.target.checked })} /> {td.onboarding}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={f.easterEggs} onChange={(e) => setF({ easterEggs: e.target.checked })} /> {td.easterEggs}
         </label>
       </div>
       <div className="group" style={{ maxWidth: 480 }}>
-        <h3 className="section-title" style={{ margin: '8px 0 0' }}>Standard-Layout</h3>
+        <h3 className="section-title" style={{ margin: '8px 0 0' }}>{td.defaultLayout}</h3>
         <LayoutEditor layout={config.defaultLayout} categories={config.categories} onChange={(l) => update((c) => ({ ...c, defaultLayout: l }))} />
       </div>
     </section>
   );
 }
 
-// ---------------------------------------------------------------- Backup
+// ---------------------------------------------------------------- Access (IP ranges)
 
-function BackupTab({ dirty, onImported }: { dirty: boolean; onImported: (c: SiteConfig) => void }) {
-  const [err, setErr] = useState('');
+function AccessTab() {
+  const t = useT();
+  const ta = t.admin.access;
+  const [info, setInfo] = useState<AdminAccessInfo | null>(null);
+  const [text, setText] = useState('');
+  const [msg, setMsg] = useState<Msg | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const importFile = async (file: File) => {
-    setErr('');
-    if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Diese gehen beim Import verloren. Fortfahren?')) return;
-    let data: unknown;
-    try {
-      data = JSON.parse(await file.text());
-    } catch {
-      setErr('Die Datei ist kein gültiges JSON.');
-      return;
-    }
-    if (!confirm('Import ersetzt die gesamte Konfiguration und alle Statusmeldungen. Logos bleiben erhalten. Fortfahren?')) return;
+  useEffect(() => {
+    api
+      .get<AdminAccessInfo>('/api/admin/access')
+      .then((i) => {
+        setInfo(i);
+        setText(i.allowedRanges.join('\n'));
+      })
+      .catch((e) => setMsg({ kind: 'error', text: (tt) => errorText(e, tt) }));
+  }, []);
+
+  const ranges = text
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const save = async () => {
     setBusy(true);
+    setMsg(null);
     try {
-      const res = await api.post<{ config: SiteConfig }>('/api/admin/import', data);
-      onImported(res.config);
+      const next = await api.put<AdminAccessInfo>('/api/admin/access', { allowedRanges: ranges });
+      setInfo(next);
+      setText(next.allowedRanges.join('\n'));
+      setMsg({ kind: 'ok', text: (tt) => tt.admin.access.saved });
     } catch (e) {
-      setErr((e as Error).message);
+      setMsg({ kind: 'error', text: (tt) => (e instanceof ApiError && e.status === 422 ? tt.admin.access.lockout : errorText(e, tt)) });
     } finally {
       setBusy(false);
     }
@@ -862,15 +999,89 @@ function BackupTab({ dirty, onImported }: { dirty: boolean; onImported: (c: Site
   return (
     <section className="card panel">
       <header>
-        <h2>Import und Export</h2>
-        <p>Sichert Konfiguration und Statusmeldungen als JSON, z. B. als Backup oder für den Übertrag von Test nach Produktion. Logos und persönliche Einstellungen sind nicht enthalten.</p>
+        <h2>{t.admin.tabs.access}</h2>
+        <p>{ta.intro}</p>
+      </header>
+      {info?.managedByEnv && <div className="ok-box">{ta.managedByEnv}</div>}
+      <label className="field">
+        <span>{ta.ranges}</span>
+        <textarea
+          className="textarea mono"
+          rows={6}
+          value={text}
+          disabled={!info || info.managedByEnv}
+          spellCheck={false}
+          placeholder={'10.0.0.0/8\n192.168.10.0/24'}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <small>{ta.rangesHint}</small>
+      </label>
+      {info && (
+        <div className="toolbar" style={{ alignItems: 'center' }}>
+          <span className="muted" style={{ fontSize: 13 }}>
+            {ta.yourIp(info.clientIp)}
+          </span>
+          {!info.managedByEnv && !ranges.includes(info.clientIp) && (
+            <button className="btn btn-sm btn-ghost" onClick={() => setText((v) => `${v.trim()}${v.trim() ? '\n' : ''}${info.clientIp}`)}>
+              <PlusIcon size={14} /> {ta.addMine}
+            </button>
+          )}
+        </div>
+      )}
+      {msg && <div className={msg.kind === 'ok' ? 'ok-box' : 'error-box'}>{msg.text(t)}</div>}
+      {info && !info.managedByEnv && (
+        <div>
+          <button className="btn btn-primary" disabled={busy} onClick={save}>
+            {ta.save}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- Backup
+
+function BackupTab({ dirty, onImported }: { dirty: boolean; onImported: (c: SiteConfig) => void }) {
+  const t = useT();
+  const tbk = t.admin.backup;
+  const [err, setErr] = useState<((t: Messages) => string) | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const importFile = async (file: File) => {
+    setErr(null);
+    if (dirty && !confirm(tbk.unsavedConfirm)) return;
+    let data: unknown;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      setErr(() => (tt: Messages) => tt.admin.backup.notJson);
+      return;
+    }
+    if (!confirm(tbk.replaceConfirm)) return;
+    setBusy(true);
+    try {
+      const res = await api.post<{ config: SiteConfig }>('/api/admin/import', data);
+      onImported(res.config);
+    } catch (e) {
+      setErr(() => (tt: Messages) => (e instanceof ApiError && e.status === 400 ? tt.admin.backup.invalidFile : errorText(e, tt)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card panel">
+      <header>
+        <h2>{t.admin.tabs.backup}</h2>
+        <p>{tbk.intro}</p>
       </header>
       <div className="toolbar">
         <a className="btn" href="/api/admin/export" download>
-          Export herunterladen
+          {tbk.export}
         </a>
         <label className="btn">
-          {busy ? 'Importiere …' : 'Datei importieren'}
+          {busy ? tbk.importing : tbk.import}
           <input
             type="file"
             accept="application/json,.json"
@@ -884,7 +1095,7 @@ function BackupTab({ dirty, onImported }: { dirty: boolean; onImported: (c: Site
           />
         </label>
       </div>
-      {err && <div className="error-box">{err}</div>}
+      {err && <div className="error-box">{err(t)}</div>}
     </section>
   );
 }

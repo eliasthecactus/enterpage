@@ -1,18 +1,33 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
+  adminAccessSchema,
   siteConfigSchema,
   statusInputSchema,
-  userPrefsSchema,
+  type AdminAccess,
   type SiteConfig,
   type StatusInput,
   type StatusMessage,
-  type UserPrefs,
 } from '../../shared/schema.js';
+import { parseRanges } from './ip.js';
 import { ConflictError, type Storage } from './storage/types.js';
 
 const CONFIG_KEY = 'config.json';
 const STATUS_KEY = 'status.json';
-const prefsKey = (userId: string) => `prefs/${createHash('sha256').update(userId).digest('hex')}.json`;
+/** Kept apart from config.json, because config is public and this is not. */
+const ACCESS_KEY = 'access.json';
+/**
+ * Before multi-language support these German defaults were stored as values.
+ * Empty now means "translated default", so drop them when they were never changed.
+ */
+function migrateConfig(config: SiteConfig): SiteConfig {
+  const { branding, search } = config;
+  if (branding.pageTitle !== 'Startseite' && search.placeholder !== 'Im Web suchen oder Link finden') return config;
+  return {
+    ...config,
+    branding: { ...branding, pageTitle: branding.pageTitle === 'Startseite' ? '' : branding.pageTitle },
+    search: { ...search, placeholder: search.placeholder === 'Im Web suchen oder Link finden' ? '' : search.placeholder },
+  };
+}
 
 export class RevisionConflict extends Error {
   constructor(readonly current: number) {
@@ -67,6 +82,7 @@ export function seedConfig(): SiteConfig {
 export class Store {
   private configCache?: { value: SiteConfig; etag: string; at: number };
   private statusCache?: { value: StatusMessage[]; etag: string; at: number };
+  private accessCache?: { value: AdminAccess; at: number };
 
   constructor(
     private readonly storage: Storage,
@@ -95,7 +111,7 @@ export class Store {
       return this.configCache!;
     }
     // Parsing fills in defaults for fields added in newer versions.
-    this.configCache = { value: siteConfigSchema.parse(stored.value), etag: stored.etag, at: Date.now() };
+    this.configCache = { value: migrateConfig(siteConfigSchema.parse(stored.value)), etag: stored.etag, at: Date.now() };
     return this.configCache;
   }
 
@@ -235,17 +251,23 @@ export class Store {
     await this.mutateStatus(() => ({ list: messages, result: undefined }));
   }
 
-  // ---------- prefs ----------
+  // ---------- admin access ----------
 
-  async getPrefs(userId: string): Promise<UserPrefs> {
-    const stored = await this.storage.getJson<unknown>(prefsKey(userId));
-    const parsed = userPrefsSchema.safeParse(stored?.value ?? {});
-    return parsed.success ? parsed.data : userPrefsSchema.parse({});
+  async getAccess(): Promise<AdminAccess> {
+    if (this.fresh(this.accessCache)) return this.accessCache!.value;
+    const stored = await this.storage.getJson<unknown>(ACCESS_KEY);
+    const parsed = adminAccessSchema.safeParse(stored?.value ?? {});
+    // A broken file must not open the admin area to everyone: fall back to "nowhere".
+    const value = parsed.success ? parsed.data : { allowedRanges: ['127.0.0.1/32'] };
+    this.accessCache = { value, at: Date.now() };
+    return value;
   }
 
-  async savePrefs(userId: string, input: unknown): Promise<UserPrefs> {
-    const prefs = userPrefsSchema.parse(input);
-    await this.storage.putJson(prefsKey(userId), prefs);
-    return prefs;
+  async saveAccess(input: unknown): Promise<AdminAccess> {
+    const access = adminAccessSchema.parse(input);
+    parseRanges(access.allowedRanges);
+    await this.storage.putJson(ACCESS_KEY, access);
+    this.accessCache = { value: access, at: Date.now() };
+    return access;
   }
 }

@@ -5,116 +5,167 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadEnv } from '../src/env.js';
+import { ipAllowed } from '../src/ip.js';
 import { FileStorage } from '../src/storage/file.js';
 import { activeStatus, type StatusMessage } from '../../shared/schema.js';
 
 const ADMIN = { username: 'admin', password: 'admin-password-123' };
-const USER = { username: 'user', password: 'user-password-1234' };
+const SECRET = 'x'.repeat(40);
 
-let app: FastifyInstance;
-let dir: string;
+const dirs: string[] = [];
+const apps: FastifyInstance[] = [];
 
-beforeAll(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'enterpage-test-'));
+async function makeApp(extra: Record<string, string> = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'enterpage-test-'));
+  dirs.push(dir);
   const env = loadEnv({
-    SESSION_SECRET: 'x'.repeat(40),
-    LOCAL_ADMIN_USERNAME: ADMIN.username,
-    LOCAL_ADMIN_PASSWORD: ADMIN.password,
-    LOCAL_USER_USERNAME: USER.username,
-    LOCAL_USER_PASSWORD: USER.password,
+    ADMIN_USERNAME: ADMIN.username,
+    ADMIN_PASSWORD: ADMIN.password,
+    SESSION_SECRET: SECRET,
     DATA_DIR: dir,
     CACHE_TTL_SECONDS: '0',
     WEB_DIR: path.join(dir, 'no-web'),
+    ...extra,
   });
-  app = await buildApp(env, new FileStorage(dir), false);
+  const app = await buildApp(env, new FileStorage(dir), false);
+  apps.push(app);
+  return app;
+}
+
+let app: FastifyInstance;
+let adminHeaders: { cookie: string } | null = null;
+
+beforeAll(async () => {
+  app = await makeApp();
 });
 
 afterAll(async () => {
-  await app.close();
-  await rm(dir, { recursive: true, force: true });
+  await Promise.all(apps.map((a) => a.close()));
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-const sessions = new Map<string, { cookie: string }>();
-
-/** Logs in once per account and reuses the cookie (login is rate limited to 10 per 15 min). */
-async function login(creds: { username: string; password: string }) {
-  const cached = sessions.get(creds.username);
-  if (cached) return { ...cached };
-  const res = await app.inject({ method: 'POST', url: '/auth/local', payload: creds });
+/** Logs in once and reuses the cookie (login is rate limited to 10 per 15 min). */
+async function login() {
+  if (adminHeaders) return { ...adminHeaders };
+  const res = await app.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN });
   expect(res.statusCode).toBe(200);
-  const cookie = res.cookies.find((c) => c.name === 'enterpage_session');
+  const cookie = res.cookies.find((c) => c.name === 'enterpage_admin');
   expect(cookie).toBeDefined();
-  const headers = { cookie: `enterpage_session=${encodeURIComponent(cookie!.value)}` };
-  sessions.set(creds.username, headers);
-  return { ...headers };
+  adminHeaders = { cookie: `enterpage_admin=${encodeURIComponent(cookie!.value)}` };
+  return { ...adminHeaders };
 }
 
 describe('env', () => {
-  it('verlangt mindestens eine Login-Methode', () => {
-    expect(() => loadEnv({ SESSION_SECRET: 'x'.repeat(40) })).toThrow(/Login-Methode/);
+  it('läuft ohne Admin-Konto', () => {
+    expect(loadEnv({}).admin).toBeNull();
   });
-  it('lehnt kurze lokale Passwörter ab', () => {
-    expect(() =>
-      loadEnv({ SESSION_SECRET: 'x'.repeat(40), LOCAL_USER_USERNAME: 'a', LOCAL_USER_PASSWORD: 'kurz' }),
-    ).toThrow(/12 Zeichen/);
+
+  it('verlangt Benutzername und Passwort zusammen', () => {
+    expect(() => loadEnv({ ADMIN_USERNAME: 'a', SESSION_SECRET: SECRET })).toThrow(/beide/);
+  });
+
+  it('lehnt kurze Passwörter und fehlendes SESSION_SECRET ab', () => {
+    expect(() => loadEnv({ ADMIN_USERNAME: 'a', ADMIN_PASSWORD: 'kurz', SESSION_SECRET: SECRET })).toThrow(/12 Zeichen/);
+    expect(() => loadEnv({ ADMIN_USERNAME: 'a', ADMIN_PASSWORD: ADMIN.password })).toThrow(/SESSION_SECRET/);
+  });
+
+  it('prüft ADMIN_ALLOWED_IPS', () => {
+    expect(() => loadEnv({ ADMIN_ALLOWED_IPS: '10.0.0.0/33' })).toThrow(/ADMIN_ALLOWED_IPS/);
+    expect(loadEnv({ ADMIN_ALLOWED_IPS: '10.0.0.0/8, 2001:db8::/32' }).envAllowedRanges).toEqual(['10.0.0.0/8', '2001:db8::/32']);
   });
 });
 
-describe('auth', () => {
-  it('liefert Login-Infos öffentlich', async () => {
-    const res = await app.inject('/api/public/login-info');
-    expect(res.json()).toMatchObject({ sso: false, local: true, title: 'enterpage' });
+describe('ip', () => {
+  it('prüft IPv4, IPv6 und IPv4 auf Dual-Stack-Sockets', () => {
+    expect(ipAllowed([], '1.2.3.4')).toBe(true);
+    expect(ipAllowed(['10.0.0.0/8'], '10.20.30.40')).toBe(true);
+    expect(ipAllowed(['10.0.0.0/8'], '::ffff:10.20.30.40')).toBe(true);
+    expect(ipAllowed(['10.0.0.0/8'], '11.0.0.1')).toBe(false);
+    expect(ipAllowed(['192.168.1.5'], '192.168.1.5')).toBe(true);
+    expect(ipAllowed(['2001:db8::/32'], '2001:db8:1::5')).toBe(true);
+    expect(ipAllowed(['2001:db8::/32'], '2001:db9::1')).toBe(false);
+  });
+});
+
+describe('öffentliche Startseite', () => {
+  it('liefert Konfiguration ohne Login und ohne Cookie', async () => {
+    const res = await app.inject('/api/public/home');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    const body = res.json();
+    expect(body.config.categories.length).toBeGreaterThan(0);
+    expect(body.config).not.toHaveProperty('updatedBy');
   });
 
-  it('begrenzt Login-Versuche', async () => {
-    let last = 0;
-    for (let i = 0; i < 12; i++) {
-      last = (await app.inject({ method: 'POST', url: '/auth/local', remoteAddress: '10.9.9.9', payload: { username: 'x', password: 'y' } })).statusCode;
-    }
-    expect(last).toBe(429);
-  });
-
-  it('blockt API ohne Session', async () => {
-    expect((await app.inject('/api/bootstrap')).statusCode).toBe(401);
-  });
-
-  it('lehnt falsches Passwort ab', async () => {
-    const res = await app.inject({ method: 'POST', url: '/auth/local', payload: { username: 'admin', password: 'falsch' } });
-    expect(res.statusCode).toBe(401);
-  });
-
-  it('Benutzer sieht Startseite, aber nicht den Admin', async () => {
-    const headers = await login(USER);
-    const boot = await app.inject({ url: '/api/bootstrap', headers });
-    expect(boot.statusCode).toBe(200);
-    expect(boot.json().user).toMatchObject({ name: 'user', isAdmin: false, method: 'local' });
-    expect(boot.json().config.categories.length).toBeGreaterThan(0);
-    expect((await app.inject({ url: '/api/admin/config', headers })).statusCode).toBe(403);
-  });
-
-  it('blockt schreibende Requests mit fremder Origin', async () => {
-    const headers = { ...(await login(USER)), origin: 'https://evil.example' };
-    const res = await app.inject({ method: 'PUT', url: '/api/prefs', headers, payload: {} });
-    expect(res.statusCode).toBe(403);
+  it('zeigt nur aktive Meldungen und keine Admin-Namen', async () => {
+    const headers = await login();
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    await app.inject({ method: 'POST', url: '/api/admin/status', headers, payload: { severity: 'info', title: 'Aktiv' } });
+    await app.inject({ method: 'POST', url: '/api/admin/status', headers, payload: { severity: 'maintenance', title: 'Geplant', startsAt: future } });
+    const status = (await app.inject('/api/public/status')).json().status;
+    expect(status.map((s: StatusMessage) => s.title)).toEqual(['Aktiv']);
+    expect(status[0]).not.toHaveProperty('createdBy');
   });
 });
 
 describe('admin', () => {
+  it('blockt Admin-API ohne Session', async () => {
+    expect((await app.inject('/api/admin/config')).statusCode).toBe(401);
+    expect((await app.inject('/api/admin/me')).statusCode).toBe(401);
+  });
+
+  it('lehnt falsches Passwort ab', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/admin/login', payload: { ...ADMIN, password: 'falsch-falsch-falsch' } });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('begrenzt Login-Versuche', async () => {
+    const codes: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const res = await app.inject({ method: 'POST', url: '/api/admin/login', payload: { username: 'x', password: 'y' }, remoteAddress: '10.9.9.9' });
+      codes.push(res.statusCode);
+    }
+    expect(codes.slice(0, 10).every((c) => c === 401)).toBe(true);
+    expect(codes[10]).toBe(429);
+  });
+
+  it('blockt schreibende Requests mit fremder Origin', async () => {
+    const headers = { ...(await login()), origin: 'https://evil.example' };
+    const res = await app.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: {} });
+    expect(res.statusCode).toBe(403);
+  });
+
   it('speichert Konfiguration mit Revisionsprüfung', async () => {
-    const headers = await login(ADMIN);
+    const headers = await login();
     const { config } = (await app.inject({ url: '/api/admin/config', headers })).json();
     config.branding.title = 'Firmenstart';
     const ok = await app.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().config).toMatchObject({ revision: config.revision + 1, updatedBy: 'admin' });
-
-    // Saving again with the old revision must conflict.
     const stale = await app.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
     expect(stale.statusCode).toBe(409);
   });
 
+  it('erlaubt einen leeren Titel (Logo allein)', async () => {
+    const headers = await login();
+    const { config } = (await app.inject({ url: '/api/admin/config', headers })).json();
+    config.branding.title = '';
+    const res = await app.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
+    expect(res.statusCode).toBe(200);
+    expect((await app.inject('/api/public/home')).json().config.branding.title).toBe('');
+  });
+
+  it('Onboarding ist standardmässig an und abschaltbar', async () => {
+    expect((await app.inject('/api/public/home')).json().config.features.onboarding).toBe(true);
+    const headers = await login();
+    const { config } = (await app.inject({ url: '/api/admin/config', headers })).json();
+    config.features.onboarding = false;
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config })).statusCode).toBe(200);
+    expect((await app.inject('/api/public/home')).json().config.features.onboarding).toBe(false);
+  });
+
   it('lehnt javascript:-Links ab', async () => {
-    const headers = await login(ADMIN);
+    const headers = await login();
     const { config } = (await app.inject({ url: '/api/admin/config', headers })).json();
     config.categories[0].links[0].url = 'javascript:alert(1)';
     const res = await app.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
@@ -122,7 +173,7 @@ describe('admin', () => {
   });
 
   it('verwaltet Statusmeldungen, Störungen sind nie wegklickbar', async () => {
-    const headers = await login(ADMIN);
+    const headers = await login();
     const created = await app.inject({
       method: 'POST',
       url: '/api/admin/status',
@@ -132,17 +183,12 @@ describe('admin', () => {
     expect(created.statusCode).toBe(201);
     const msg = created.json().status;
     expect(msg.dismissible).toBe(false);
-
-    const user = await login(USER);
-    const status = (await app.inject({ url: '/api/status', headers: user })).json().status;
-    expect(status.map((s: StatusMessage) => s.id)).toContain(msg.id);
-
     const del = await app.inject({ method: 'DELETE', url: `/api/admin/status/${msg.id}`, headers });
     expect(del.statusCode).toBe(204);
   });
 
   it('nimmt nur echte Bilder als Logo an', async () => {
-    const headers = await login(ADMIN);
+    const headers = await login();
     const bad = await app.inject({
       method: 'PUT',
       url: '/api/admin/assets/logo-light',
@@ -150,7 +196,6 @@ describe('admin', () => {
       payload: Buffer.from('kein bild'),
     });
     expect(bad.statusCode).toBe(415);
-
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
     const ok = await app.inject({
       method: 'PUT',
@@ -159,13 +204,11 @@ describe('admin', () => {
       payload: svg,
     });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json().config.branding.hasLogoLight).toBe(true);
-    const asset = await app.inject('/api/public/assets/logo-light');
-    expect(asset.headers['content-type']).toBe('image/svg+xml');
+    expect((await app.inject('/api/public/assets/logo-light')).headers['content-type']).toBe('image/svg+xml');
   });
 
   it('exportiert und importiert', async () => {
-    const headers = await login(ADMIN);
+    const headers = await login();
     const exported = (await app.inject({ url: '/api/admin/export', headers })).json();
     exported.config.branding.title = 'Importiert';
     const res = await app.inject({ method: 'POST', url: '/api/admin/import', headers, payload: exported });
@@ -174,21 +217,80 @@ describe('admin', () => {
   });
 });
 
-describe('prefs', () => {
-  it('speichert Präferenzen pro Benutzer', async () => {
-    const headers = await login(USER);
-    const prefs = { favorites: ['erp'], personalLinks: [{ id: 'p1', title: 'Wetter', url: 'https://meteoschweiz.admin.ch' }] };
-    expect((await app.inject({ method: 'PUT', url: '/api/prefs', headers, payload: prefs })).statusCode).toBe(200);
-    const boot = (await app.inject({ url: '/api/bootstrap', headers })).json();
-    expect(boot.prefs.favorites).toEqual(['erp']);
+describe('Admin-IP-Bereiche', () => {
+  it('verhindert, dass man sich selbst aussperrt', async () => {
+    const headers = await login();
+    const res = await app.inject({ method: 'PUT', url: '/api/admin/access', headers, payload: { allowedRanges: ['10.0.0.0/8'] } });
+    expect(res.statusCode).toBe(422);
+  });
 
-    const adminBoot = (await app.inject({ url: '/api/bootstrap', headers: await login(ADMIN) })).json();
-    expect(adminBoot.prefs.favorites).toEqual([]);
+  it('lehnt ungültige Bereiche ab', async () => {
+    const headers = await login();
+    const res = await app.inject({ method: 'PUT', url: '/api/admin/access', headers, payload: { allowedRanges: ['10.0.0/8'] } });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('sperrt Admin-Seite und Admin-API für andere Netze, die Startseite bleibt offen', async () => {
+    const headers = await login();
+    const ok = await app.inject({ method: 'PUT', url: '/api/admin/access', headers, payload: { allowedRanges: ['127.0.0.1/32'] } });
+    expect(ok.statusCode).toBe(200);
+    expect((await app.inject({ url: '/api/admin/access', headers })).json()).toMatchObject({
+      allowedRanges: ['127.0.0.1/32'],
+      managedByEnv: false,
+      clientIp: '127.0.0.1',
+    });
+
+    const outside = '192.0.2.10';
+    expect((await app.inject({ url: '/api/admin/me', headers, remoteAddress: outside })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN, remoteAddress: outside })).statusCode).toBe(404);
+    expect((await app.inject({ url: '/admin', remoteAddress: outside })).statusCode).toBe(404);
+    expect((await app.inject({ url: '/api/public/home', remoteAddress: outside })).statusCode).toBe(200);
+
+    await app.inject({ method: 'PUT', url: '/api/admin/access', headers, payload: { allowedRanges: [] } });
+    expect((await app.inject({ url: '/api/admin/me', headers, remoteAddress: outside })).statusCode).toBe(200);
+  });
+
+  it('ADMIN_ALLOWED_IPS hat Vorrang und ist im Adminbereich nicht änderbar', async () => {
+    const envApp = await makeApp({ ADMIN_ALLOWED_IPS: '10.0.0.0/8' });
+    expect((await envApp.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN })).statusCode).toBe(404);
+    const res = await envApp.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN, remoteAddress: '10.1.2.3' });
+    expect(res.statusCode).toBe(200);
+    const cookie = res.cookies.find((c) => c.name === 'enterpage_admin')!;
+    const headers = { cookie: `enterpage_admin=${encodeURIComponent(cookie.value)}` };
+    const put = await envApp.inject({ method: 'PUT', url: '/api/admin/access', headers, payload: { allowedRanges: [] }, remoteAddress: '10.1.2.3' });
+    expect(put.statusCode).toBe(409);
+  });
+
+  it('vertraut X-Forwarded-For nur so weit wie TRUST_PROXY', async () => {
+    const proxy = '10.0.0.5';
+    const noProxy = await makeApp({ ADMIN_ALLOWED_IPS: '203.0.113.0/24' });
+    const spoofed = await noProxy.inject({ url: '/api/admin/me', remoteAddress: proxy, headers: { 'x-forwarded-for': '203.0.113.7' } });
+    expect(spoofed.statusCode).toBe(404);
+
+    const oneProxy = await makeApp({ ADMIN_ALLOWED_IPS: '203.0.113.0/24', TRUST_PROXY: '1' });
+    const real = await oneProxy.inject({ url: '/api/admin/me', remoteAddress: proxy, headers: { 'x-forwarded-for': '203.0.113.7' } });
+    expect(real.statusCode).toBe(401); // reachable, just not logged in
+    // A client-supplied value in front of the one the proxy appended is ignored.
+    const prepended = await oneProxy.inject({
+      url: '/api/admin/me',
+      remoteAddress: proxy,
+      headers: { 'x-forwarded-for': '203.0.113.7, 198.51.100.1' },
+    });
+    expect(prepended.statusCode).toBe(404);
+  });
+
+  it('ohne Admin-Konto gibt es keine Admin-API', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'enterpage-test-'));
+    dirs.push(dir);
+    const noAdmin = await buildApp(loadEnv({ DATA_DIR: dir, WEB_DIR: path.join(dir, 'x') }), new FileStorage(dir), false);
+    apps.push(noAdmin);
+    expect((await noAdmin.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN })).statusCode).toBe(404);
+    expect((await noAdmin.inject('/api/public/home')).statusCode).toBe(200);
   });
 });
 
 describe('activeStatus', () => {
-  const base = { body: '', service: '', pinned: false, dismissible: true, createdBy: 'x', updatedBy: 'x', updatedAt: '' };
+  const base = { body: '', service: '', pinned: false, dismissible: true, createdBy: 'x', updatedAt: '', updatedBy: 'x' };
   const now = Date.parse('2026-11-30T12:00:00Z');
   const list: StatusMessage[] = [
     { ...base, id: 'past', severity: 'info', title: 'a', startsAt: null, endsAt: '2026-11-30T11:00:00Z', createdAt: '2026-11-29T00:00:00Z' },

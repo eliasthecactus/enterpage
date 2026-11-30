@@ -1,4 +1,5 @@
 import { SECTION_IDS, type Category, type Link, type SiteConfig, type UserLayout, type UserPrefs } from '../../shared/schema';
+import type { Messages } from './i18n/de';
 
 export const uid = (prefix = '') =>
   `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -27,10 +28,6 @@ export function orderedCategories(categories: Category[], layout: UserLayout) {
   return [...categories].sort((a, b) => (pos.get(a.id) ?? 1000 + categories.indexOf(a)) - (pos.get(b.id) ?? 1000 + categories.indexOf(b)));
 }
 
-export function allLinks(config: SiteConfig): (Link & { category: string })[] {
-  return config.categories.flatMap((c) => c.links.map((l) => ({ ...l, category: c.title })));
-}
-
 export function moveItem<T>(list: T[], index: number, delta: number): T[] {
   const target = index + delta;
   if (target < 0 || target >= list.length) return list;
@@ -47,18 +44,18 @@ export function openUrl(url: string, newTab: boolean) {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** Swiss formats: 05.11.2026 and 13.30 Uhr */
+/** Date is 05.11.2026 in every language (Swiss format); the time follows the language. */
 export const formatDate = (d: Date) => `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
-export const formatTime = (d: Date) => `${pad(d.getHours())}.${pad(d.getMinutes())}`;
-export const formatDateTime = (d: Date) => `${formatDate(d)}, ${formatTime(d)} Uhr`;
+export const formatTime = (d: Date, t: Messages) => t.time.clock(pad(d.getHours()), pad(d.getMinutes()));
+export const formatDateTime = (d: Date, t: Messages) => t.time.dateTime(formatDate(d), formatTime(d, t));
 
-export function relativeDay(d: Date, now = new Date()) {
+export function relativeDay(d: Date, t: Messages, now = new Date()) {
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(d) - day(now)) / 86400000);
-  if (diff === 0) return `heute, ${formatTime(d)} Uhr`;
-  if (diff === -1) return `gestern, ${formatTime(d)} Uhr`;
-  if (diff === 1) return `morgen, ${formatTime(d)} Uhr`;
-  return formatDateTime(d);
+  if (diff === 0) return t.time.today(formatTime(d, t));
+  if (diff === -1) return t.time.yesterday(formatTime(d, t));
+  if (diff === 1) return t.time.tomorrow(formatTime(d, t));
+  return formatDateTime(d, t);
 }
 
 /** For <input type="datetime-local"> */
@@ -72,13 +69,11 @@ export function fromLocalInput(value: string) {
   return value ? new Date(value).toISOString() : null;
 }
 
-export function greeting(now = new Date()) {
+export function greeting(t: Messages, now = new Date()) {
   const h = now.getHours();
-  if (h < 5) return 'Gute Nacht';
-  if (h < 11) return 'Guten Morgen';
-  if (h < 17) return 'Guten Tag';
-  if (h < 22) return 'Guten Abend';
-  return 'Gute Nacht';
+  if (h < 5) return t.greeting.night;
+  if (h < 11) return t.greeting.morning;
+  if (h < 17) return t.greeting.day;
+  if (h < 22) return t.greeting.evening;
+  return t.greeting.night;
 }
-
-export const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];

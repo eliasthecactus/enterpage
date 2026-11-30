@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useT } from '../i18n';
 import { moveItem } from '../util';
 import { DownIcon, GripIcon, UpIcon } from './Icons';
 
@@ -10,6 +11,7 @@ export function OrderList<T>(props: {
   onChange: (items: T[]) => void;
   label: string;
 }) {
+  const t = useT();
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const { items } = props;
@@ -46,10 +48,10 @@ export function OrderList<T>(props: {
             <GripIcon size={16} />
           </span>
           <div className="grow">{props.render(item)}</div>
-          <button className="icon-btn" type="button" disabled={i === 0} onClick={() => props.onChange(moveItem(items, i, -1))} aria-label="Nach oben">
+          <button className="icon-btn" type="button" disabled={i === 0} onClick={() => props.onChange(moveItem(items, i, -1))} aria-label={t.common.moveUp}>
             <UpIcon size={16} />
           </button>
-          <button className="icon-btn" type="button" disabled={i === items.length - 1} onClick={() => props.onChange(moveItem(items, i, 1))} aria-label="Nach unten">
+          <button className="icon-btn" type="button" disabled={i === items.length - 1} onClick={() => props.onChange(moveItem(items, i, 1))} aria-label={t.common.moveDown}>
             <DownIcon size={16} />
           </button>
         </li>

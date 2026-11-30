@@ -1,89 +1,159 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Bootstrap, Category, Link, SectionId, StatusMessage, UserLayout, UserPrefs } from '../../../shared/schema';
-import { api, ApiError, logout } from '../api';
-import { ChevronIcon, CloseIcon, LayoutIcon, LogoutIcon, PlusIcon, ShieldIcon, StarIcon } from '../components/Icons';
+import {
+  LANGUAGES,
+  SEARCH_PROVIDERS,
+  type Category,
+  type HomeData,
+  type LanguagePref,
+  type Link,
+  type PublicConfig,
+  type PublicStatus,
+  type SectionId,
+  type UserLayout,
+  type UserPrefs,
+  type UserSearchChoice,
+} from '../../../shared/schema';
+import { api } from '../api';
+import { ChevronIcon, CloseIcon, PlusIcon, SettingsIcon, StarIcon } from '../components/Icons';
 import { LayoutEditor } from '../components/LayoutEditor';
 import { LinkIcon } from '../components/LinkIcon';
 import { Logo } from '../components/Logo';
 import { Drawer } from '../components/Overlay';
 import { Search, type SearchLink } from '../components/Search';
+import { EasterEggs } from '../components/EasterEggs';
 import { StatusCard } from '../components/StatusList';
-import { navigate } from '../router';
+import { fireEgg, roman, specialDay } from '../eggs';
+import { LANGUAGE_NAMES, useI18n, useT } from '../i18n';
+import { loadOfflineConfig, saveOfflineConfig } from '../offline';
+import { clearPrefs, defaultPrefs, downloadBackup, loadPrefs, readBackup, savePrefs } from '../prefs';
 import { applyAccent, applyTheme, useIsDark } from '../theme';
-import { effectiveLayout, formatDate, formatTime, greeting, orderedCategories, slugId, WEEKDAYS } from '../util';
+import { effectiveLayout, formatDate, formatTime, greeting, orderedCategories, relativeDay, slugId } from '../util';
 
 const STATUS_POLL_MS = 60_000;
+/** While offline, try to reach the server more often. */
+const RETRY_MS = 20_000;
 
-export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
-  const [data, setData] = useState<Bootstrap | null>(null);
-  const [prefs, setPrefs] = useState<UserPrefs | null>(null);
-  const [status, setStatus] = useState<StatusMessage[]>([]);
-  const [error, setError] = useState('');
-  const [customizing, setCustomizing] = useState(false);
-  const saveTimer = useRef<number>(undefined);
+const PROVIDER_NAMES = { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo' } as const;
+
+/** Choices offered to the person: the public engines, plus the organisation's own template if there is one. */
+function searchChoices(config: PublicConfig): Exclude<UserSearchChoice, 'default'>[] {
+  return ['google', 'bing', 'duckduckgo', ...(config.search.provider === 'custom' ? (['custom'] as const) : [])];
+}
+
+function searchTemplate(config: PublicConfig, choice: UserSearchChoice): string {
+  if (choice === 'google' || choice === 'bing' || choice === 'duckduckgo') return SEARCH_PROVIDERS[choice];
+  // "default", or "custom" (falls back to whatever the admin configured if the custom template is gone).
+  return config.search.urlTemplate;
+}
+
+export function Home() {
+  const { t, setPref: setLanguagePref } = useI18n();
+  const [data, setData] = useState<HomeData | null>(null);
+  const [status, setStatus] = useState<PublicStatus[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Set when the server can't be reached: the page then runs on the last saved config, without status messages.
+  const [offlineSince, setOfflineSince] = useState<Date | null>(null);
+  const offline = offlineSince !== null;
+  const dataRef = useRef<HomeData | null>(null);
+  // null = first visit: onboarding (if the admin enabled it), otherwise defaults until something is changed.
+  const [storedPrefs, setStoredPrefs] = useState<UserPrefs | null>(loadPrefs);
+  const [storageOk, setStorageOk] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  /** Loads config and status. Any failure (network, 5xx) counts as "server not reachable". */
+  const loadHome = useCallback(async () => {
+    try {
+      const d = await api.get<HomeData>('/api/public/home');
+      dataRef.current = d;
+      setData(d);
+      setStatus(d.status);
+      setOfflineSince(null);
+      saveOfflineConfig(d.config);
+    } catch {
+      if (dataRef.current) {
+        setOfflineSince((s) => s ?? new Date());
+        return;
+      }
+      const cached = loadOfflineConfig();
+      if (!cached) {
+        setLoadFailed(true);
+        return;
+      }
+      dataRef.current = { config: cached.config, status: [] };
+      setData(dataRef.current);
+      setStatus([]);
+      setOfflineSince(new Date());
+    }
+  }, []);
 
   useEffect(() => {
-    api
-      .get<Bootstrap>('/api/bootstrap')
-      .then((b) => {
-        setData(b);
-        setPrefs(b.prefs);
-        setStatus(b.status);
-      })
-      .catch((err) => {
-        if (err instanceof ApiError && err.status === 401) onUnauthorized();
-        else setError('Die Startseite konnte nicht geladen werden.');
-      });
-  }, [onUnauthorized]);
+    void loadHome();
+  }, [loadHome]);
 
-  // Keep status fresh without a reload. Pauses while the tab is hidden.
+  // Online: refresh the status every minute. Offline: retry the whole page data more often.
+  // Pauses while the tab is hidden, and retries right away when the network comes back.
   useEffect(() => {
     if (!data) return;
     const tick = () => {
       if (document.visibilityState !== 'visible') return;
+      if (offline) {
+        void loadHome();
+        return;
+      }
       api
-        .get<{ status: StatusMessage[] }>('/api/status')
+        .get<{ status: PublicStatus[] }>('/api/public/status')
         .then((r) => setStatus(r.status))
-        .catch((err) => err instanceof ApiError && err.status === 401 && onUnauthorized());
+        .catch(() => setOfflineSince((s) => s ?? new Date()));
     };
-    const id = window.setInterval(tick, STATUS_POLL_MS);
+    const id = window.setInterval(tick, offline ? RETRY_MS : STATUS_POLL_MS);
     document.addEventListener('visibilitychange', tick);
+    window.addEventListener('online', tick);
     return () => {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('online', tick);
     };
-  }, [data, onUnauthorized]);
+  }, [data, offline, loadHome]);
+
+  const updatePrefs = useCallback(
+    (next: UserPrefs) => {
+      setStoredPrefs(next);
+      setStorageOk(savePrefs(next));
+      setLanguagePref(next.language);
+    },
+    [setLanguagePref],
+  );
 
   const config = data?.config;
-  const layout = useMemo(() => (config && prefs ? effectiveLayout(config, prefs) : null), [config, prefs]);
+  const shownPrefs = useMemo(() => storedPrefs ?? defaultPrefs(), [storedPrefs]);
+  const layout = useMemo(() => (config ? effectiveLayout(config, shownPrefs) : null), [config, shownPrefs]);
   const isDark = useIsDark(layout?.theme ?? 'system');
 
   useEffect(() => {
     if (!config) return;
     applyAccent(config.branding.accentColor);
-    document.title = config.branding.pageTitle || config.branding.title;
-  }, [config]);
+    document.title = config.branding.pageTitle || config.branding.title || t.common.defaultPageTitle;
+  }, [config, t]);
 
   useEffect(() => {
     if (layout) applyTheme(layout.theme);
   }, [layout?.theme]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const updatePrefs = useCallback((next: UserPrefs) => {
-    setPrefs(next);
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      api.put('/api/prefs', next).catch(() => setError('Einstellungen konnten nicht gespeichert werden.'));
-    }, 500);
-  }, []);
+  if (loadFailed && !data) return <div className="center-screen">{t.home.loadFailed}</div>;
+  if (!data || !config || !layout) return <div className="center-screen" aria-busy="true" />;
 
-  if (error && !data) return <div className="center-screen">{error}</div>;
-  if (!data || !config || !prefs || !layout) return <div className="center-screen" aria-busy="true" />;
+  if (!storedPrefs && config.features.onboarding) {
+    return <Onboarding config={config} isDark={isDark} onDone={updatePrefs} />;
+  }
+  const prefs = shownPrefs;
 
-  const { user } = data;
-  const hasOutage = status.some((m) => m.severity === 'outage');
+  const hasOutage = !offline && status.some((m) => m.severity === 'outage');
   const linkById = new Map(config.categories.flatMap((c) => c.links.map((l) => [l.id, l] as const)));
   const favorites = prefs.favorites.map((id) => linkById.get(id)).filter((l): l is Link => !!l);
   const visibleStatus = status.filter((m) => !(m.dismissible && m.severity !== 'outage' && prefs.dismissedStatus.includes(m.id)));
+  const showGreeting = layout.showGreeting && config.branding.showGreeting && prefs.name.trim() !== '';
+  const showClock = layout.showClock && config.branding.showClock;
+  const eggs = config.features.easterEggs;
 
   const toggleFavorite = (id: string) =>
     updatePrefs({
@@ -95,21 +165,24 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   const searchLinks: SearchLink[] = [
     ...config.categories.flatMap((c) => c.links.map((l) => ({ ...l, category: c.title }))),
-    ...(config.features.allowPersonalLinks ? prefs.personalLinks.map((l) => ({ ...l, category: 'Eigene Links' })) : []),
+    ...(config.features.allowPersonalLinks ? prefs.personalLinks.map((l) => ({ ...l, category: t.home.personalLinks })) : []),
   ];
+  const search = { ...config.search, urlTemplate: searchTemplate(config, prefs.search) };
 
   const renderSection = (id: SectionId) => {
     switch (id) {
       case 'status':
+        // Unknown while offline: neither old messages nor "all systems operational".
+        if (offline) return null;
         if (visibleStatus.length === 0) {
           return config.features.showAllClear ? (
             <div className="all-clear" key={id}>
-              <span className="dot" /> Alle Systeme in Betrieb
+              <span className="dot" /> {t.home.allClear}
             </div>
           ) : null;
         }
         return (
-          <section key={id} aria-label="Statusmeldungen" className="status-list">
+          <section key={id} aria-label={t.home.statusRegion} className="status-list">
             {visibleStatus.map((m) => (
               <StatusCard
                 key={m.id}
@@ -124,13 +197,13 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
           </section>
         );
       case 'search':
-        return config.search.enabled ? <Search key={id} search={config.search} links={searchLinks} /> : null;
+        return config.search.enabled ? <Search key={id} search={search} links={searchLinks} eggs={eggs} /> : null;
       case 'favorites':
         if (favorites.length === 0) return null;
         return (
           <section key={id} aria-labelledby="fav-title">
             <h2 className="section-title" id="fav-title">
-              <StarIcon size={14} filled /> Favoriten
+              <StarIcon size={14} filled /> {t.home.favorites}
             </h2>
             <div className="tiles tiles-standalone">
               {favorites.map((l) => (
@@ -146,11 +219,11 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         return (
           <section key={id} aria-labelledby="personal-title">
             <h2 className="section-title" id="personal-title">
-              Eigene Links
+              {t.home.personalLinks}
             </h2>
             {prefs.personalLinks.length === 0 ? (
-              <button className="empty-hint btn-ghost" style={{ width: '100%', cursor: 'pointer' }} onClick={() => setCustomizing(true)}>
-                Eigene Links unter "Layout anpassen" hinzufügen
+              <button className="empty-hint btn-ghost" style={{ width: '100%', cursor: 'pointer' }} onClick={() => setSettingsOpen(true)}>
+                {t.home.personalHint}
               </button>
             ) : (
               <div className="tiles tiles-standalone">
@@ -174,30 +247,31 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   return (
     <div className={`shell density-${layout.density}`}>
       <header className="topbar">
-        <a className="brand" href="/">
-          <Logo hasLight={config.branding.hasLogoLight} hasDark={config.branding.hasLogoDark} dark={isDark} version={config.revision} alt="" />
-          <div style={{ minWidth: 0 }}>
-            <div className="brand-title">{config.branding.title}</div>
-            {config.branding.subtitle && <div className="brand-sub">{config.branding.subtitle}</div>}
-          </div>
-        </a>
+        <Brand config={config} isDark={isDark} />
         <div className="topbar-actions">
-          {config.features.allowCustomLayout && (
-            <button className="btn btn-ghost" onClick={() => setCustomizing(true)}>
-              <LayoutIcon /> <span className="hide-sm">Layout</span>
-            </button>
-          )}
-          <UserMenu name={user.name} email={user.email} isAdmin={user.isAdmin} />
+          <button className="btn btn-ghost" onClick={() => setSettingsOpen(true)}>
+            <SettingsIcon /> <span className="hide-sm">{t.home.settingsButton}</span>
+          </button>
         </div>
       </header>
 
-      {(layout.showGreeting && config.branding.showGreeting) || (layout.showClock && config.branding.showClock) ? (
-        <Hero name={user.firstName} showGreeting={layout.showGreeting && config.branding.showGreeting} showClock={layout.showClock && config.branding.showClock} />
-      ) : null}
+      {(showGreeting || showClock) && <Hero name={prefs.name.trim()} showGreeting={showGreeting} showClock={showClock} eggs={eggs} />}
 
-      {error && (
+      {offlineSince && (
+        <div className="offline-box" role="status">
+          <span className="status-icon" aria-hidden>
+            ⚠️
+          </span>
+          <div>
+            <strong>{t.home.offline}</strong>
+            <div className="muted">{t.home.offlineHint(relativeDay(offlineSince, t))}</div>
+          </div>
+        </div>
+      )}
+
+      {!storageOk && (
         <div className="error-box" role="alert" style={{ margin: '12px 0' }}>
-          {error}
+          {t.settings.storageBlocked}
         </div>
       )}
 
@@ -207,97 +281,212 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
 
       {config.branding.footerText && <footer className="footer">{config.branding.footerText}</footer>}
 
-      {customizing && (
-        <CustomizePanel
+      {eggs && <EasterEggs hasOutage={hasOutage} isDark={isDark} />}
+
+      {settingsOpen && (
+        <SettingsPanel
+          config={config}
           layout={layout}
           prefs={prefs}
-          categories={config.categories}
-          allowPersonal={config.features.allowPersonalLinks}
           lockStatus={hasOutage}
           onPrefs={updatePrefs}
-          onReset={() => updatePrefs({ ...prefs, layout: undefined })}
-          onClose={() => setCustomizing(false)}
+          onResetAll={() => {
+            clearPrefs();
+            setLanguagePref('auto');
+            setSettingsOpen(false);
+            setStoredPrefs(null);
+          }}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
     </div>
   );
 }
 
-function Hero({ name, showGreeting, showClock }: { name: string; showGreeting: boolean; showClock: boolean }) {
+function Brand({ config, isDark }: { config: PublicConfig; isDark: boolean }) {
+  const t = useT();
+  const b = config.branding;
+  return (
+    <a className="brand" href="/" aria-label={b.title || b.pageTitle || t.common.defaultPageTitle}>
+      <Logo hasLight={b.hasLogoLight} hasDark={b.hasLogoDark} dark={isDark} version={config.revision} alt="" />
+      {(b.title || b.subtitle) && (
+        <div style={{ minWidth: 0 }}>
+          {b.title && <div className="brand-title">{b.title}</div>}
+          {b.subtitle && <div className="brand-sub">{b.subtitle}</div>}
+        </div>
+      )}
+    </a>
+  );
+}
+
+function Hero({ name, showGreeting, showClock, eggs }: { name: string; showGreeting: boolean; showClock: boolean; eggs: boolean }) {
+  const t = useT();
   const [now, setNow] = useState(new Date());
+  // Easter egg: five quick clicks on the clock switch it to Roman numerals for a while.
+  const [romanUntil, setRomanUntil] = useState(0);
+  const clicks = useRef<number[]>([]);
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 15_000);
     return () => window.clearInterval(id);
   }, []);
+
+  const onClockClick = () => {
+    if (!eggs) return;
+    const ts = Date.now();
+    clicks.current = [...clicks.current.filter((c) => ts - c < 2000), ts];
+    if (clicks.current.length < 5) return;
+    clicks.current = [];
+    setRomanUntil(ts + 30_000);
+    setNow(new Date());
+    fireEgg('roman');
+  };
+
+  const day = eggs ? specialDay(now) : null;
+  const time =
+    romanUntil > now.getTime() ? t.time.clock(roman(now.getHours()), roman(now.getMinutes())) : formatTime(now, t);
+  const leet = eggs && now.getHours() === 13 && now.getMinutes() === 37 ? ' 😎' : '';
+
   return (
     <div className="hero">
-      {showGreeting && (
-        <h1>
-          {greeting(now)}, {name}
-        </h1>
-      )}
+      {showGreeting && <h1>{t.greeting.hello(day ? t.eggs.days[day] : greeting(t, now), name)}</h1>}
       {showClock && (
-        <div className="clock">
-          {WEEKDAYS[now.getDay()]}, {formatDate(now)} · {formatTime(now)} Uhr
+        <div className="clock" onClick={onClockClick}>
+          {t.time.heroLine(t.time.weekdays[now.getDay()], formatDate(now), time)}
+          {leet}
         </div>
       )}
     </div>
   );
 }
 
-function UserMenu({ name, email, isAdmin }: { name: string; email: string; isAdmin: boolean }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
-  const initials = name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+// ---------------------------------------------------------------- shared form controls
+
+function LanguageSelect({ value, onChange }: { value: LanguagePref; onChange: (v: LanguagePref) => void }) {
+  const { t, browserLang } = useI18n();
   return (
-    <div className="menu" ref={ref}>
-      <button className="icon-btn" style={{ width: 'auto' }} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} aria-label="Benutzermenü">
-        <span className="avatar">{initials}</span>
-      </button>
-      {open && (
-        <div className="menu-pop" role="menu">
-          <div className="menu-head">
-            <strong>{name}</strong>
-            {email && <div className="muted" style={{ fontSize: 13 }}>{email}</div>}
-          </div>
-          {isAdmin && (
-            <button role="menuitem" onClick={() => navigate('/admin')}>
-              <ShieldIcon /> Administration
-            </button>
-          )}
-          <button role="menuitem" onClick={() => void logout()}>
-            <LogoutIcon /> Abmelden
-          </button>
-        </div>
-      )}
-    </div>
+    <label className="field">
+      <span>{t.language.label}</span>
+      <select className="select" value={value} onChange={(e) => onChange(e.target.value as LanguagePref)}>
+        <option value="auto">{t.language.auto(LANGUAGE_NAMES[browserLang])}</option>
+        {LANGUAGES.map((l) => (
+          <option key={l} value={l} lang={l}>
+            {LANGUAGE_NAMES[l]}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
+
+function SearchChoice({ config, value, onChange }: { config: PublicConfig; value: UserSearchChoice; onChange: (v: UserSearchChoice) => void }) {
+  const t = useT();
+  const choices = searchChoices(config);
+  // "default" shows as the engine the admin picked.
+  const shown = value === 'default' || !choices.some((c) => c === value) ? config.search.provider : value;
+  return (
+    <fieldset className="field choice-list">
+      <legend>{t.settings.search}</legend>
+      {choices.map((c) => (
+        <label key={c} className="check">
+          <input type="radio" name="search-engine" value={c} checked={shown === c} onChange={() => onChange(c)} />
+          {c === 'custom' ? t.settings.searchOrg : PROVIDER_NAMES[c]}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function NameField({ value, onChange, autoFocus }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  const t = useT();
+  return (
+    <label className="field">
+      <span>{t.settings.name}</span>
+      <input
+        className="input"
+        value={value}
+        maxLength={60}
+        autoComplete="given-name"
+        placeholder={t.settings.namePlaceholder}
+        autoFocus={autoFocus}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <small>{t.settings.nameHint}</small>
+    </label>
+  );
+}
+
+function ImportButton({ label, onPrefs, onError }: { label: string; onPrefs: (p: UserPrefs) => void; onError: () => void }) {
+  return (
+    <label className="btn btn-ghost">
+      {label}
+      <input
+        type="file"
+        accept="application/json,.json"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) readBackup(file).then(onPrefs, onError);
+        }}
+      />
+    </label>
+  );
+}
+
+// ---------------------------------------------------------------- onboarding
+
+function Onboarding({ config, isDark, onDone }: { config: PublicConfig; isDark: boolean; onDone: (p: UserPrefs) => void }) {
+  const { t, pref, setPref } = useI18n();
+  const [name, setName] = useState('');
+  const [search, setSearch] = useState<UserSearchChoice>(config.search.provider);
+  const [importError, setImportError] = useState(false);
+  const b = config.branding;
+
+  return (
+    <main className="login-wrap">
+      <form
+        className="card login-card onboarding"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onDone({ ...defaultPrefs(), name: name.trim(), language: pref, search });
+        }}
+      >
+        <header>
+          <Logo hasLight={b.hasLogoLight} hasDark={b.hasLogoDark} dark={isDark} version={config.revision} alt="" />
+          <h1>{t.onboarding.title}</h1>
+          <div className="muted">{t.onboarding.intro}</div>
+        </header>
+
+        {/* Switches the page language right away. */}
+        <LanguageSelect value={pref} onChange={setPref} />
+        <NameField value={name} onChange={setName} autoFocus />
+        {config.search.enabled && <SearchChoice config={config} value={search} onChange={setSearch} />}
+
+        <button className="btn btn-primary ms-btn" type="submit">
+          {t.onboarding.start}
+        </button>
+        <ImportButton label={t.onboarding.restore} onPrefs={onDone} onError={() => setImportError(true)} />
+        {importError && (
+          <div className="error-box" role="alert">
+            {t.settings.importInvalid}
+          </div>
+        )}
+      </form>
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------- links
 
 function LinkTile({ link, favorite, onToggle }: { link: Link; favorite: boolean; onToggle: () => void }) {
+  const t = useT();
   return (
     <div className="tile">
       <a href={link.url} target={link.openInNewTab ? '_blank' : undefined} rel={link.openInNewTab ? 'noopener noreferrer' : undefined} title={link.description || link.title}>
         <LinkIcon icon={link.icon} url={link.url} title={link.title} big />
         <span className="link-title">{link.title}</span>
       </a>
-      <button className="icon-btn star" aria-pressed={favorite} aria-label={favorite ? `${link.title} aus Favoriten entfernen` : `${link.title} zu Favoriten`} onClick={onToggle}>
+      <button className="icon-btn star" aria-pressed={favorite} aria-label={favorite ? t.home.removeFavorite(link.title) : t.home.addFavorite(link.title)} onClick={onToggle}>
         <StarIcon size={15} filled={favorite} />
       </button>
     </div>
@@ -311,6 +500,7 @@ function LinksSection(props: {
   onToggleFavorite: (id: string) => void;
   onLayout: (l: UserLayout) => void;
 }) {
+  const t = useT();
   const { layout, prefs } = props;
   const cats = orderedCategories(props.categories, layout).filter((c) => !layout.hiddenCategories.includes(c.id) && c.links.length > 0);
   if (cats.length === 0) return null;
@@ -325,7 +515,7 @@ function LinksSection(props: {
   };
 
   return (
-    <section aria-label="Links" className={`cat-grid${colClass}`}>
+    <section aria-label={t.home.linksRegion} className={`cat-grid${colClass}`}>
       {cats.map((c) => {
         const collapsed = layout.collapsedCategories.includes(c.id);
         return (
@@ -362,7 +552,7 @@ function LinksSection(props: {
                             {l.description && <div className="link-desc">{l.description}</div>}
                           </span>
                         </a>
-                        <button className="icon-btn star" aria-pressed={fav} aria-label={fav ? `${l.title} aus Favoriten entfernen` : `${l.title} zu Favoriten`} onClick={() => props.onToggleFavorite(l.id)}>
+                        <button className="icon-btn star" aria-pressed={fav} aria-label={fav ? t.home.removeFavorite(l.title) : t.home.addFavorite(l.title)} onClick={() => props.onToggleFavorite(l.id)}>
                           <StarIcon size={15} filled={fav} />
                         </button>
                       </li>
@@ -377,20 +567,23 @@ function LinksSection(props: {
   );
 }
 
-function CustomizePanel(props: {
+// ---------------------------------------------------------------- settings
+
+function SettingsPanel(props: {
+  config: PublicConfig;
   layout: UserLayout;
   prefs: UserPrefs;
-  categories: Category[];
-  allowPersonal: boolean;
   lockStatus: boolean;
   onPrefs: (p: UserPrefs) => void;
-  onReset: () => void;
+  onResetAll: () => void;
   onClose: () => void;
 }) {
-  const { prefs } = props;
+  const t = useT();
+  const { prefs, config } = props;
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
   const [err, setErr] = useState('');
+  const [backupMsg, setBackupMsg] = useState<'imported' | 'invalid' | null>(null);
 
   const addLink = (e: React.FormEvent) => {
     e.preventDefault();
@@ -399,7 +592,7 @@ function CustomizePanel(props: {
     try {
       new URL(normalized);
     } catch {
-      setErr('Ungültige Adresse');
+      setErr(t.settings.invalidUrl);
       return;
     }
     props.onPrefs({ ...prefs, personalLinks: [...prefs.personalLinks, { id: slugId(title), title: title.trim(), url: normalized }] });
@@ -410,30 +603,41 @@ function CustomizePanel(props: {
 
   return (
     <Drawer
-      title="Layout anpassen"
+      title={t.settings.title}
       onClose={props.onClose}
       footer={
-        <>
-          <button className="btn btn-ghost" onClick={props.onReset}>
-            Auf Standard zurücksetzen
-          </button>
-          <button className="btn btn-primary" onClick={props.onClose}>
-            Fertig
-          </button>
-        </>
+        <button className="btn btn-primary" onClick={props.onClose}>
+          {t.settings.done}
+        </button>
       }
     >
-      <LayoutEditor
-        layout={props.layout}
-        categories={props.categories}
-        onChange={(l) => props.onPrefs({ ...prefs, layout: l })}
-        lockStatus={props.lockStatus}
-        hidePersonal={!props.allowPersonal}
-      />
+      <div className="group">
+        <h3>{t.settings.personal}</h3>
+        <NameField value={prefs.name} onChange={(name) => props.onPrefs({ ...prefs, name })} />
+        <LanguageSelect value={prefs.language} onChange={(language) => props.onPrefs({ ...prefs, language })} />
+        {config.search.enabled && <SearchChoice config={config} value={prefs.search} onChange={(search) => props.onPrefs({ ...prefs, search })} />}
+      </div>
 
-      {props.allowPersonal && (
+      {config.features.allowCustomLayout && (
+        <>
+          <LayoutEditor
+            layout={props.layout}
+            categories={config.categories}
+            onChange={(l) => props.onPrefs({ ...prefs, layout: l })}
+            lockStatus={props.lockStatus}
+            hidePersonal={!config.features.allowPersonalLinks}
+          />
+          <div>
+            <button className="btn btn-sm btn-ghost" onClick={() => props.onPrefs({ ...prefs, layout: undefined })}>
+              {t.settings.resetLayout}
+            </button>
+          </div>
+        </>
+      )}
+
+      {config.features.allowPersonalLinks && (
         <div className="group">
-          <h3>Eigene Links</h3>
+          <h3>{t.home.personalLinks}</h3>
           {prefs.personalLinks.length > 0 && (
             <ul className="order-list">
               {prefs.personalLinks.map((l) => (
@@ -444,7 +648,7 @@ function CustomizePanel(props: {
                   </div>
                   <button
                     className="icon-btn"
-                    aria-label={`${l.title} entfernen`}
+                    aria-label={t.settings.removeLink(l.title)}
                     onClick={() => props.onPrefs({ ...prefs, personalLinks: prefs.personalLinks.filter((x) => x.id !== l.id) })}
                   >
                     <CloseIcon size={16} />
@@ -454,15 +658,45 @@ function CustomizePanel(props: {
             </ul>
           )}
           <form onSubmit={addLink} className="group">
-            <input className="input" placeholder="Titel" value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={80} />
+            <input className="input" placeholder={t.common.title} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={80} />
             <input className="input" placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} required />
             {err && <div className="error-box">{err}</div>}
             <button className="btn" disabled={prefs.personalLinks.length >= 50}>
-              <PlusIcon size={16} /> Link hinzufügen
+              <PlusIcon size={16} /> {t.settings.addLink}
             </button>
           </form>
         </div>
       )}
+
+      <div className="group">
+        <h3>{t.settings.backup}</h3>
+        <small className="muted">{t.settings.backupHint}</small>
+        <div className="toolbar">
+          <button className="btn" onClick={() => downloadBackup(prefs)}>
+            {t.settings.export}
+          </button>
+          <ImportButton
+            label={t.settings.import}
+            onPrefs={(p) => {
+              props.onPrefs(p);
+              setBackupMsg('imported');
+            }}
+            onError={() => setBackupMsg('invalid')}
+          />
+        </div>
+        {backupMsg === 'imported' && <div className="ok-box">{t.settings.imported}</div>}
+        {backupMsg === 'invalid' && <div className="error-box">{t.settings.importInvalid}</div>}
+        <div>
+          <button
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              if (confirm(t.settings.resetAllConfirm)) props.onResetAll();
+            }}
+          >
+            {t.settings.resetAll}
+          </button>
+        </div>
+      </div>
     </Drawer>
   );
 }

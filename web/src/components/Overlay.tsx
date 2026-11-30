@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { useT } from '../i18n';
 import { CloseIcon } from './Icons';
 
 function useEscape(onClose: () => void) {
@@ -10,6 +11,7 @@ function useEscape(onClose: () => void) {
 }
 
 export function Drawer(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  const t = useT();
   useEscape(props.onClose);
   return (
     <>
@@ -17,7 +19,7 @@ export function Drawer(props: { title: string; onClose: () => void; children: Re
       <aside className="drawer" role="dialog" aria-modal="true" aria-label={props.title}>
         <div className="drawer-head">
           <h2>{props.title}</h2>
-          <button className="icon-btn" onClick={props.onClose} aria-label="Schliessen">
+          <button className="icon-btn" onClick={props.onClose} aria-label={t.common.close}>
             <CloseIcon />
           </button>
         </div>
@@ -29,6 +31,7 @@ export function Drawer(props: { title: string; onClose: () => void; children: Re
 }
 
 export function Modal(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  const t = useT();
   useEscape(props.onClose);
   return (
     <>
@@ -36,7 +39,7 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
       <div className="modal" role="dialog" aria-modal="true" aria-label={props.title}>
         <div className="modal-head">
           <h2>{props.title}</h2>
-          <button className="icon-btn" onClick={props.onClose} aria-label="Schliessen">
+          <button className="icon-btn" onClick={props.onClose} aria-label={t.common.close}>
             <CloseIcon />
           </button>
         </div>

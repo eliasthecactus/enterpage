@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,24 +9,26 @@ import secureSession from '@fastify/secure-session';
 import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
 import type { Env } from './env.js';
-import { OidcProvider } from './auth/oidc.js';
-import { currentUser } from './auth/session.js';
-import { adminRoutes } from './routes/admin.js';
+import { ipAllowed } from './ip.js';
+import { adminAuthRoutes, adminRoutes } from './routes/admin.js';
 import { apiRoutes } from './routes/api.js';
-import { authRoutes } from './routes/auth.js';
 import { NotFound, RevisionConflict, Store } from './store.js';
 import { ConflictError, type Storage } from './storage/types.js';
+
+/** Everything that belongs to the admin area: the page and its API. */
+const isAdminPath = (url: string) => url === '/admin' || url.startsWith('/admin/') || url.startsWith('/api/admin');
 
 export async function buildApp(env: Env, storage: Storage, logger: FastifyServerOptions['logger'] = true) {
   const app = Fastify({
     logger,
-    trustProxy: true,
+    // Only trust X-Forwarded-For from as many proxies as configured, otherwise clients could fake their IP.
+    // Same as proxy-addr's hop count: trust the n closest hops, ignore anything further out.
+    trustProxy: env.TRUST_PROXY > 0 ? (_addr: string, hop: number) => hop < env.TRUST_PROXY : false,
     bodyLimit: 1024 * 1024,
   });
 
   await storage.init();
   const store = new Store(storage, env.CACHE_TTL_SECONDS * 1000);
-  const oidc = env.ssoEnabled ? new OidcProvider(env) : null;
   const https = env.PUBLIC_URL.startsWith('https://');
   const publicOrigin = new URL(env.PUBLIC_URL).origin;
 
@@ -53,18 +55,15 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
 
   await app.register(rateLimit, { global: false });
 
-  await app.register(secureSession, {
-    // Derive a 32-byte key from the secret, so any long random string works.
-    key: createHash('sha256').update(env.SESSION_SECRET).digest(),
-    cookieName: 'enterpage_session',
-    expiry: Math.round(env.SESSION_MAX_AGE_HOURS * 3600),
-    cookie: {
-      path: '/',
-      httpOnly: true,
-      secure: https,
-      sameSite: 'lax',
-      maxAge: Math.round(env.SESSION_MAX_AGE_HOURS * 3600),
-    },
+  // Admin area: only from allowed networks. Others get a plain 404, as if it did not exist.
+  app.addHook('onRequest', async (req, reply) => {
+    const url = req.url.split('?')[0];
+    if (!isAdminPath(url)) return;
+    const ranges = env.envAllowedRanges ?? (await store.getAccess()).allowedRanges;
+    if (!ipAllowed(ranges, req.ip)) {
+      req.log.warn({ ip: req.ip, url }, 'Admin-Zugriff von nicht erlaubter IP-Adresse');
+      return reply.code(404).send({ error: 'Nicht gefunden' });
+    }
   });
 
   // CSRF: state-changing requests from a browser must come from our own origin.
@@ -83,7 +82,7 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
     if (err instanceof ZodError) {
       return reply.code(400).send({
         error: 'Ungültige Eingabe',
-        issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        issues: err.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message })),
       });
     }
     if (err instanceof RevisionConflict || err instanceof ConflictError) {
@@ -98,9 +97,25 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
     return reply.code(500).send({ error: 'Interner Fehler' });
   });
 
-  await app.register(apiRoutes, { env, store, storage });
-  await app.register(authRoutes, { env, oidc });
-  await app.register(adminRoutes, { store, storage });
+  await app.register(apiRoutes, { store, storage });
+
+  if (env.admin) {
+    // The session cookie exists only for the admin. The start page sets no cookies.
+    await app.register(secureSession, {
+      key: createHash('sha256').update(env.SESSION_SECRET ?? randomBytes(32)).digest(),
+      cookieName: 'enterpage_admin',
+      expiry: Math.round(env.SESSION_MAX_AGE_HOURS * 3600),
+      cookie: {
+        path: '/api/admin',
+        httpOnly: true,
+        secure: https,
+        sameSite: 'strict',
+        maxAge: Math.round(env.SESSION_MAX_AGE_HOURS * 3600),
+      },
+    });
+    await app.register(adminAuthRoutes, { env });
+    await app.register(adminRoutes, { env, store, storage });
+  }
 
   // ---------- frontend ----------
   const webDir = path.resolve(env.WEB_DIR);
@@ -122,17 +137,11 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
     app.log.warn(`Kein Frontend unter ${webDir} gefunden (im Dev-Modus liefert Vite das Frontend aus)`);
   }
 
-  const onlySso = env.ssoEnabled && env.localAccounts.length === 0;
-
-  /** SPA entry: index.html for every page route (/, /admin, /login, ...). */
+  /** SPA entry: index.html for every page route (/ and /admin). */
   const serveApp = async (req: FastifyRequest, reply: FastifyReply) => {
     const url = req.url.split('?')[0];
-    if (req.method !== 'GET' || url.startsWith('/api/') || url.startsWith('/auth/') || path.extname(url)) {
+    if (req.method !== 'GET' || url.startsWith('/api/') || path.extname(url)) {
       return reply.code(404).send({ error: 'Nicht gefunden' });
-    }
-    // Seamless SSO: in Edge with a work account this signs in without any click.
-    if (onlySso && !currentUser(req) && url !== '/login') {
-      return reply.redirect(`/auth/login?returnTo=${encodeURIComponent(req.url)}`);
     }
     if (!hasWeb) return reply.code(404).send({ error: 'Frontend nicht gebaut' });
     return reply.header('Cache-Control', 'no-cache').type('text/html').send(await readFile(indexFile));

@@ -1,36 +1,56 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { activeStatus, type Bootstrap, type LoginInfo } from '../../../shared/schema.js';
-import type { Env } from '../env.js';
-import { currentUser, requireUser } from '../auth/session.js';
+import { activeStatus, type HomeData, type PublicConfig, type PublicStatus, type SiteConfig, type StatusMessage } from '../../../shared/schema.js';
 import type { Store } from '../store.js';
 import type { Storage } from '../storage/types.js';
 
 export const ASSET_NAMES = ['logo-light', 'logo-dark'] as const;
 
-export async function apiRoutes(app: FastifyInstance, opts: { env: Env; store: Store; storage: Storage }) {
-  const { env, store, storage } = opts;
+/** Release version: set by the image build (ENTERPAGE_VERSION) or written into package.json by the release workflow. */
+function appVersion(): string {
+  if (process.env.ENTERPAGE_VERSION) return process.env.ENTERPAGE_VERSION;
+  try {
+    return JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
+/** Leaves out who changed what: the start page is public. */
+function publicConfig({ updatedAt: _a, updatedBy: _b, ...config }: SiteConfig): PublicConfig {
+  return config;
+}
+
+function publicStatus(list: StatusMessage[]): PublicStatus[] {
+  return activeStatus(list).map(({ createdBy: _c, updatedBy: _u, ...m }) => m);
+}
+
+/** Public, read-only endpoints for the start page. No cookies, no login. */
+export async function apiRoutes(app: FastifyInstance, opts: { store: Store; storage: Storage }) {
+  const { store, storage } = opts;
+  const version = appVersion();
+
+  // The version lets the updater confirm that the new release is the one actually running.
   app.get('/healthz', async (_req, reply) => {
     try {
       await storage.ping();
-      return { ok: true };
+      return { ok: true, version };
     } catch (err) {
       app.log.error({ err }, 'Health-Check: Speicher nicht erreichbar');
       return reply.code(503).send({ ok: false });
     }
   });
 
-  app.get('/api/public/login-info', async (): Promise<LoginInfo> => {
-    const { branding } = await store.getConfig();
-    return {
-      title: branding.title,
-      subtitle: branding.subtitle,
-      accentColor: branding.accentColor,
-      hasLogoLight: branding.hasLogoLight,
-      hasLogoDark: branding.hasLogoDark,
-      sso: env.ssoEnabled,
-      local: env.localAccounts.length > 0,
-    };
+  app.get('/api/public/home', async (_req, reply): Promise<HomeData> => {
+    const [config, status] = await Promise.all([store.getConfig(), store.listStatus()]);
+    reply.header('Cache-Control', 'no-cache');
+    return { config: publicConfig(config), status: publicStatus(status) };
+  });
+
+  app.get('/api/public/status', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-cache');
+    return { status: publicStatus(await store.listStatus()) };
   });
 
   app.get('/api/public/assets/:name', async (req, reply) => {
@@ -47,25 +67,5 @@ export async function apiRoutes(app: FastifyInstance, opts: { env: Env; store: S
       // SVGs may contain scripts. They only run when opened directly, and this CSP blocks them there too.
       .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
       .send(blob.data);
-  });
-
-  app.get('/api/bootstrap', { preHandler: requireUser }, async (req): Promise<Bootstrap> => {
-    const user = currentUser(req)!;
-    req.session.touch();
-    const [config, status, prefs] = await Promise.all([
-      store.getConfig(),
-      store.listStatus(),
-      store.getPrefs(user.id),
-    ]);
-    return { user, config, status: activeStatus(status), prefs };
-  });
-
-  app.get('/api/status', { preHandler: requireUser }, async () => {
-    return { status: activeStatus(await store.listStatus()) };
-  });
-
-  app.put('/api/prefs', { preHandler: requireUser }, async (req) => {
-    const user = currentUser(req)!;
-    return { prefs: await store.savePrefs(user.id, req.body) };
   });
 }

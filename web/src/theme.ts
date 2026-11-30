@@ -1,26 +1,18 @@
 import { useEffect, useState } from 'react';
 import type { UserLayout } from '../../shared/schema';
+import { loadPrefs } from './prefs';
 
 /** Sets data-theme on <html>; "system" removes it so the CSS media query decides. */
 export function applyTheme(theme: UserLayout['theme']) {
   const root = document.documentElement;
   if (theme === 'system') root.removeAttribute('data-theme');
   else root.setAttribute('data-theme', theme);
-  try {
-    localStorage.setItem('enterpage.theme', theme);
-  } catch {
-    /* storage blocked: theme still works for this page view */
-  }
 }
 
-/** Applies the last theme before data arrives, to avoid a light flash in dark mode. */
+/** Applies the saved theme before data arrives, to avoid a light flash in dark mode. */
 export function applyCachedTheme() {
-  try {
-    const t = localStorage.getItem('enterpage.theme');
-    if (t === 'light' || t === 'dark') applyTheme(t);
-  } catch {
-    /* ignore */
-  }
+  const theme = loadPrefs()?.layout?.theme;
+  if (theme) applyTheme(theme);
 }
 
 function hexToRgb(hex: string) {

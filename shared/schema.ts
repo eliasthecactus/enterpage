@@ -73,9 +73,11 @@ export const siteConfigSchema = z.object({
   revision: z.number().int().nonnegative().default(0),
   branding: z
     .object({
-      title: shortText(80).min(1).default('enterpage'),
+      /** Optional: leave empty when the logo already shows the name. */
+      title: shortText(80).default('enterpage'),
       subtitle: shortText(160).default(''),
-      pageTitle: shortText(80).default('Startseite'),
+      /** Empty: title, else a translated default. */
+      pageTitle: shortText(80).default(''),
       accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#2563eb'),
       showGreeting: z.boolean().default(true),
       showClock: z.boolean().default(true),
@@ -83,7 +85,7 @@ export const siteConfigSchema = z.object({
       hasLogoLight: z.boolean().default(false),
       hasLogoDark: z.boolean().default(false),
     })
-    .default({}),
+    .prefault({}),
   search: z
     .object({
       enabled: z.boolean().default(true),
@@ -91,20 +93,25 @@ export const siteConfigSchema = z.object({
       urlTemplate: shortText(500)
         .refine((v) => v.includes('{query}') && /^https?:\/\//.test(v), 'Vorlage braucht http(s) und {query}')
         .default(SEARCH_PROVIDERS.google),
-      placeholder: shortText(120).default('Im Web suchen oder Link finden'),
+      /** Empty: translated default in the viewer's language. */
+      placeholder: shortText(120).default(''),
       openInNewTab: z.boolean().default(false),
       suggestLinks: z.boolean().default(true),
     })
-    .default({}),
+    .prefault({}),
   categories: z.array(categorySchema).max(50).default([]),
   features: z
     .object({
       allowCustomLayout: z.boolean().default(true),
       allowPersonalLinks: z.boolean().default(true),
       showAllClear: z.boolean().default(true),
+      /** Welcome screen on the first visit (language, name, search engine). Off: start page with defaults right away. */
+      onboarding: z.boolean().default(true),
+      /** Small surprises (Konami code, holidays, secret search phrases). Client side only. */
+      easterEggs: z.boolean().default(true),
     })
-    .default({}),
-  defaultLayout: userLayoutSchema.default({}),
+    .prefault({}),
+  defaultLayout: userLayoutSchema.prefault({}),
   updatedAt: z.string().optional(),
   updatedBy: z.string().optional(),
 });
@@ -151,7 +158,22 @@ export const personalLinkSchema = z.object({
   url: httpUrl,
 });
 
+export const LANGUAGES = ['de', 'fr', 'it', 'en'] as const;
+export type Language = (typeof LANGUAGES)[number];
+export const languagePref = z.enum(['auto', ...LANGUAGES]);
+export type LanguagePref = z.infer<typeof languagePref>;
+
+/** "default" = whatever the admin configured, "custom" = the admin's own URL template. */
+export const userSearchChoice = z.enum(['default', 'google', 'bing', 'duckduckgo', 'custom']);
+export type UserSearchChoice = z.infer<typeof userSearchChoice>;
+
+/** Personal settings. Stored only in the browser (localStorage), never on the server. */
 export const userPrefsSchema = z.object({
+  /** Empty: no greeting. */
+  name: shortText(60).default(''),
+  /** "auto" follows the browser language. */
+  language: languagePref.default('auto'),
+  search: userSearchChoice.default('default'),
   layout: userLayoutSchema.optional(),
   favorites: z.array(id).max(100).default([]),
   personalLinks: z.array(personalLinkSchema).max(50).default([]),
@@ -159,37 +181,40 @@ export const userPrefsSchema = z.object({
 });
 export type UserPrefs = z.infer<typeof userPrefsSchema>;
 
-export interface SessionUser {
-  id: string;
-  name: string;
-  /** Used for the greeting. From `given_name`, else the first word of the name. */
-  firstName: string;
-  email: string;
-  isAdmin: boolean;
-  method: 'sso' | 'local';
+/** File format of the personal backup (export/import in the settings). */
+export const userBackupSchema = z.object({
+  app: z.literal('enterpage'),
+  kind: z.literal('user-settings'),
+  version: z.literal(1),
+  exportedAt: z.string().optional(),
+  prefs: userPrefsSchema,
+});
+export type UserBackup = z.infer<typeof userBackupSchema>;
+
+/** What the public start page gets: no admin names, no planned or ended messages. */
+export type PublicConfig = Omit<SiteConfig, 'updatedAt' | 'updatedBy'>;
+export type PublicStatus = Omit<StatusMessage, 'createdBy' | 'updatedBy'>;
+export interface HomeData {
+  config: PublicConfig;
+  status: PublicStatus[];
 }
 
-export interface Bootstrap {
-  user: SessionUser;
-  config: SiteConfig;
-  status: StatusMessage[];
-  prefs: UserPrefs;
-}
+export const adminAccessSchema = z.object({
+  /** IPs or CIDR ranges from which the admin area is reachable. Empty: everywhere. */
+  allowedRanges: z.array(z.string().trim().min(1).max(64)).max(100).default([]),
+});
+export type AdminAccess = z.infer<typeof adminAccessSchema>;
 
-export interface LoginInfo {
-  title: string;
-  subtitle: string;
-  accentColor: string;
-  hasLogoLight: boolean;
-  hasLogoDark: boolean;
-  sso: boolean;
-  local: boolean;
+export interface AdminAccessInfo extends AdminAccess {
+  /** True when ADMIN_ALLOWED_IPS is set; the list then can't be changed in the UI. */
+  managedByEnv: boolean;
+  clientIp: string;
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { outage: 0, warning: 1, maintenance: 2, info: 3, resolved: 4 };
 
 /** Messages visible at `now`, most severe first, pinned before unpinned, newest first. */
-export function activeStatus(list: StatusMessage[], now = Date.now()): StatusMessage[] {
+export function activeStatus<T extends PublicStatus>(list: T[], now = Date.now()): T[] {
   return list
     .filter((m) => (!m.startsAt || Date.parse(m.startsAt) <= now) && (!m.endsAt || Date.parse(m.endsAt) > now))
     .sort(

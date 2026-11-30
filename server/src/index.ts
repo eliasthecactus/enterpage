@@ -18,15 +18,14 @@ const app = await buildApp(env, createStorage(env), {
 app.log.info(
   {
     publicUrl: env.PUBLIC_URL,
-    storage: env.STORAGE_DRIVER,
-    sso: env.ssoEnabled,
-    localAccounts: env.localAccounts.map((a) => `${a.username}${a.isAdmin ? ' (admin)' : ''}`),
+    dataDir: env.DATA_DIR,
+    admin: env.admin ? env.admin.username : 'deaktiviert',
+    adminIps: env.envAllowedRanges ?? 'im Adminbereich festgelegt',
+    trustProxy: env.TRUST_PROXY,
   },
   'enterpage startet',
 );
-if (env.localAccounts.length > 0 && env.isProduction) {
-  app.log.warn('ACHTUNG: Lokale Konten sind in Produktion aktiv. Nur als Notzugang verwenden und Passwörter rotieren.');
-}
+if (!env.admin) app.log.warn('Kein Admin-Konto gesetzt (ADMIN_USERNAME/ADMIN_PASSWORD): Adminbereich ist deaktiviert.');
 
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, 'Beende enterpage');

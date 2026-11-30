@@ -1,0 +1,9 @@
+# Checks for a new enterpage release and installs it (with health check and rollback).
+[Unit]
+Description=enterpage: neue Version prüfen und installieren
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/enterpage-update

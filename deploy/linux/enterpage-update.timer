@@ -1,0 +1,11 @@
+# Daily update check. Releases appear weekly (Monday), so servers are patched within a day.
+[Unit]
+Description=enterpage: tägliche Update-Prüfung
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

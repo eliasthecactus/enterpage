@@ -1,0 +1,53 @@
+# enterpage as a systemd service (Linux without Docker). Installation: docs/linux-server.md
+[Unit]
+Description=enterpage (interne Startseite)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=enterpage
+Group=enterpage
+# "current" is a symlink to the active release; the updater switches it and restarts the service.
+WorkingDirectory=/opt/enterpage/current
+EnvironmentFile=/etc/enterpage/enterpage.env
+Environment=NODE_ENV=production
+Environment=WEB_DIR=/opt/enterpage/current/dist/web
+Environment=DATA_DIR=/var/lib/enterpage
+ExecStart=/usr/bin/node dist/server/src/index.js
+Restart=on-failure
+RestartSec=5
+
+# Data directory /var/lib/enterpage, owned by the service user. The code itself stays read-only.
+StateDirectory=enterpage
+StateDirectoryMode=0750
+UMask=0027
+
+# Hardening: the service only needs to read its code, write its data and talk TCP.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# MemoryDenyWriteExecute is not set: the V8 JIT needs writable and executable memory.
+
+[Install]
+WantedBy=multi-user.target

@@ -35,12 +35,3 @@ export const api = {
   put: <T>(url: string, body: unknown, contentType?: string) => request<T>('PUT', url, body, contentType),
   del: <T>(url: string) => request<T>('DELETE', url),
 };
-
-export async function logout() {
-  try {
-    const res = await api.post<{ redirect: string }>('/auth/logout');
-    window.location.href = res.redirect;
-  } catch {
-    window.location.href = '/login?loggedOut=1';
-  }
-}

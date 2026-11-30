@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SiteConfig } from '../../../shared/schema';
+import { fireEgg, onEgg, searchEgg } from '../eggs';
+import { useT } from '../i18n';
 import { openUrl } from '../util';
 import { SearchIcon } from './Icons';
 import { LinkIcon } from './LinkIcon';
@@ -21,11 +23,18 @@ const norm = (s: string) =>
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '');
 
-export function Search({ search, links }: { search: SiteConfig['search']; links: SearchLink[] }) {
+export function Search({ search, links, eggs = false }: { search: SiteConfig['search']; links: SearchLink[]; eggs?: boolean }) {
+  const t = useT();
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(-1);
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // The Konami code ends with "b a", which lands in the focused search box: take it out again.
+  useEffect(() => {
+    if (!eggs) return;
+    return onEgg((name) => name === 'konami' && setQ((v) => (v.toLowerCase().endsWith('ba') ? v.slice(0, -2) : v)));
+  }, [eggs]);
 
   const matches = useMemo(() => {
     if (!search.suggestLinks) return [];
@@ -53,6 +62,12 @@ export function Search({ search, links }: { search: SiteConfig['search']; links:
     }
     const term = q.trim();
     if (!term) return;
+    const egg = eggs ? searchEgg(term) : null;
+    if (egg) {
+      fireEgg(egg);
+      setQ('');
+      return;
+    }
     openUrl(search.urlTemplate.replace('{query}', encodeURIComponent(term)), search.openInNewTab);
   };
 
@@ -69,7 +84,7 @@ export function Search({ search, links }: { search: SiteConfig['search']; links:
       >
         <SearchIcon size={20} />
         <label className="sr-only" htmlFor="q">
-          Suche
+          {t.search.label}
         </label>
         <input
           id="q"
@@ -77,7 +92,7 @@ export function Search({ search, links }: { search: SiteConfig['search']; links:
           autoFocus
           autoComplete="off"
           spellCheck={false}
-          placeholder={search.placeholder}
+          placeholder={search.placeholder || t.search.placeholder}
           value={q}
           role="combobox"
           aria-expanded={showList}
@@ -103,10 +118,10 @@ export function Search({ search, links }: { search: SiteConfig['search']; links:
             }
           }}
         />
-        <span className="search-hint">{sel >= 0 ? 'Enter öffnet Link' : 'Enter sucht im Web'}</span>
+        <span className="search-hint">{sel >= 0 ? t.search.hintLink : t.search.hintWeb}</span>
       </form>
       {showList && (
-        <ul className="suggest" id="suggest" role="listbox" aria-label="Passende Links">
+        <ul className="suggest" id="suggest" role="listbox" aria-label={t.search.suggestions}>
           {matches.map((l, i) => (
             <li
               key={l.id}

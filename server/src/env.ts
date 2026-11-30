@@ -1,9 +1,5 @@
 import { z } from 'zod';
-
-const bool = z
-  .string()
-  .optional()
-  .transform((v) => v === 'true' || v === '1');
+import { parseRanges } from './ip.js';
 
 const optionalString = z
   .string()
@@ -17,45 +13,30 @@ const envSchema = z.object({
   PUBLIC_URL: z.string().url().default('http://localhost:8080'),
   LOG_LEVEL: z.string().default('info'),
 
-  SESSION_SECRET: z.string().min(32, 'SESSION_SECRET muss mindestens 32 Zeichen lang sein'),
-  SESSION_MAX_AGE_HOURS: z.coerce.number().positive().default(12),
+  /** The one admin account. Without it the admin area is switched off. */
+  ADMIN_USERNAME: optionalString,
+  ADMIN_PASSWORD: optionalString,
+  /** Comma separated IPs/CIDRs. When set, it overrides the ranges saved in the admin area. */
+  ADMIN_ALLOWED_IPS: optionalString,
+  SESSION_SECRET: optionalString,
+  SESSION_MAX_AGE_HOURS: z.coerce.number().positive().max(24 * 7).default(8),
+  /**
+   * Number of reverse proxies in front of the app whose X-Forwarded-For can be trusted.
+   * 0 = use the TCP peer address. Azure Container Apps: 1.
+   */
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
 
-  OIDC_ISSUER: optionalString,
-  OIDC_CLIENT_ID: optionalString,
-  OIDC_CLIENT_SECRET: optionalString,
-  OIDC_SCOPES: z.string().default('openid profile email'),
-  ADMIN_ROLE: z.string().default('Enterpage.Admin'),
-  ADMIN_GROUP_IDS: z
-    .string()
-    .optional()
-    .transform((v) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : [])),
-  SSO_LOGOUT: bool,
-
-  LOCAL_ADMIN_USERNAME: optionalString,
-  LOCAL_ADMIN_PASSWORD: optionalString,
-  LOCAL_USER_USERNAME: optionalString,
-  LOCAL_USER_PASSWORD: optionalString,
-
-  STORAGE_DRIVER: z.enum(['file', 'azure-blob']).default('file'),
   DATA_DIR: z.string().default('./data'),
-  AZURE_STORAGE_ACCOUNT_URL: optionalString,
-  AZURE_STORAGE_CONNECTION_STRING: optionalString,
-  AZURE_STORAGE_CONTAINER: z.string().default('enterpage'),
   CACHE_TTL_SECONDS: z.coerce.number().nonnegative().default(10),
 
-  /** Path of the built frontend. Empty in dev, where Vite serves it. */
+  /** Path of the built frontend. In dev Vite serves it. */
   WEB_DIR: z.string().default('dist/web'),
 });
 
-export interface LocalAccount {
-  username: string;
-  password: string;
-  isAdmin: boolean;
-}
-
 export type Env = z.infer<typeof envSchema> & {
-  ssoEnabled: boolean;
-  localAccounts: LocalAccount[];
+  admin: { username: string; password: string } | null;
+  /** Ranges from ADMIN_ALLOWED_IPS, or null when the admin area manages them. */
+  envAllowedRanges: string[] | null;
   isProduction: boolean;
 };
 
@@ -67,37 +48,32 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   }
   const e = parsed.data;
 
-  const oidcParts = [e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET];
-  const ssoEnabled = oidcParts.every(Boolean);
-  if (!ssoEnabled && oidcParts.some(Boolean)) {
-    throw new Error('Für SSO müssen OIDC_ISSUER, OIDC_CLIENT_ID und OIDC_CLIENT_SECRET gesetzt sein');
+  let admin: Env['admin'] = null;
+  if (e.ADMIN_USERNAME || e.ADMIN_PASSWORD) {
+    if (!e.ADMIN_USERNAME || !e.ADMIN_PASSWORD) throw new Error('ADMIN_USERNAME und ADMIN_PASSWORD müssen beide gesetzt sein');
+    if (e.ADMIN_PASSWORD.length < 12) throw new Error('ADMIN_PASSWORD muss mindestens 12 Zeichen lang sein');
+    if (!e.SESSION_SECRET || e.SESSION_SECRET.length < 32) {
+      throw new Error('Mit Admin-Konto muss SESSION_SECRET gesetzt und mindestens 32 Zeichen lang sein');
+    }
+    admin = { username: e.ADMIN_USERNAME, password: e.ADMIN_PASSWORD };
   }
 
-  const localAccounts: LocalAccount[] = [];
-  const addLocal = (username: string | undefined, password: string | undefined, isAdmin: boolean, label: string) => {
-    if (!username && !password) return;
-    if (!username || !password) throw new Error(`${label}: Benutzername und Passwort müssen beide gesetzt sein`);
-    if (password.length < 12) throw new Error(`${label}: Passwort muss mindestens 12 Zeichen lang sein`);
-    localAccounts.push({ username, password, isAdmin });
-  };
-  addLocal(e.LOCAL_ADMIN_USERNAME, e.LOCAL_ADMIN_PASSWORD, true, 'LOCAL_ADMIN');
-  addLocal(e.LOCAL_USER_USERNAME, e.LOCAL_USER_PASSWORD, false, 'LOCAL_USER');
-  if (localAccounts.length === 2 && localAccounts[0].username === localAccounts[1].username) {
-    throw new Error('LOCAL_ADMIN_USERNAME und LOCAL_USER_USERNAME müssen sich unterscheiden');
-  }
-
-  if (!ssoEnabled && localAccounts.length === 0) {
-    throw new Error('Keine Login-Methode konfiguriert: OIDC_* oder LOCAL_* setzen');
-  }
-  if (e.STORAGE_DRIVER === 'azure-blob' && !e.AZURE_STORAGE_ACCOUNT_URL && !e.AZURE_STORAGE_CONNECTION_STRING) {
-    throw new Error('Für STORAGE_DRIVER=azure-blob AZURE_STORAGE_ACCOUNT_URL oder AZURE_STORAGE_CONNECTION_STRING setzen');
+  let envAllowedRanges: string[] | null = null;
+  if (e.ADMIN_ALLOWED_IPS) {
+    const list = e.ADMIN_ALLOWED_IPS.split(',').map((s) => s.trim()).filter(Boolean);
+    try {
+      parseRanges(list);
+    } catch (err) {
+      throw new Error(`ADMIN_ALLOWED_IPS: ${(err as Error).message}`);
+    }
+    envAllowedRanges = list;
   }
 
   return {
     ...e,
     PUBLIC_URL: e.PUBLIC_URL.replace(/\/+$/, ''),
-    ssoEnabled,
-    localAccounts,
+    admin,
+    envAllowedRanges,
     isProduction: e.NODE_ENV === 'production',
   };
 }

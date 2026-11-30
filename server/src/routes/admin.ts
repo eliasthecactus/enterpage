@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { siteConfigSchema, statusInputSchema, type StatusMessage } from '../../../shared/schema.js';
-import { currentUser, requireAdmin } from '../auth/session.js';
+import { adminAccessSchema, siteConfigSchema, statusInputSchema, type AdminAccessInfo, type StatusMessage } from '../../../shared/schema.js';
+import { currentAdmin, requireAdmin, verifyAdmin } from '../auth.js';
+import type { Env } from '../env.js';
+import { ipAllowed, parseRanges } from '../ip.js';
 import type { Store } from '../store.js';
 import type { Storage } from '../storage/types.js';
 import { ASSET_NAMES } from './api.js';
@@ -30,15 +32,76 @@ const exportSchema = z.object({
   status: z.array(z.unknown()).default([]),
 });
 
-const by = (req: FastifyRequest) => {
-  const u = currentUser(req)!;
-  return u.email || u.name;
-};
+const by = (req: FastifyRequest) => currentAdmin(req)!;
 
-export async function adminRoutes(app: FastifyInstance, opts: { store: Store; storage: Storage }) {
-  const { store, storage } = opts;
+const loginBody = z.object({
+  username: z.string().min(1).max(200),
+  password: z.string().min(1).max(500),
+});
+
+/** Login and logout. Separate plugin, because everything in adminRoutes requires a session. */
+export async function adminAuthRoutes(app: FastifyInstance, opts: { env: Env }) {
+  const account = opts.env.admin!;
+
+  app.post('/api/admin/login', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (req, reply) => {
+    const body = loginBody.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: 'Benutzername und Passwort angeben' });
+    if (!verifyAdmin(account, body.data.username, body.data.password)) {
+      req.log.warn({ ip: req.ip }, 'Admin-Anmeldung fehlgeschlagen');
+      return reply.code(401).send({ error: 'Benutzername oder Passwort falsch' });
+    }
+    req.session.regenerate();
+    req.session.set('admin', { username: account.username, at: Date.now() });
+    req.log.info({ ip: req.ip }, 'Admin angemeldet');
+    return { username: account.username };
+  });
+
+  app.post('/api/admin/logout', async (req) => {
+    req.session.delete();
+    return { ok: true };
+  });
+
+  app.get('/api/admin/me', async (req, reply) => {
+    const username = currentAdmin(req);
+    if (!username) return reply.code(401).send({ error: 'Nicht angemeldet' });
+    req.session.touch();
+    return { username };
+  });
+}
+
+export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store: Store; storage: Storage }) {
+  const { env, store, storage } = opts;
 
   app.addHook('preHandler', requireAdmin);
+
+  app.get('/api/admin/access', async (req): Promise<AdminAccessInfo> => {
+    const managedByEnv = env.envAllowedRanges !== null;
+    return {
+      allowedRanges: env.envAllowedRanges ?? (await store.getAccess()).allowedRanges,
+      managedByEnv,
+      clientIp: req.ip,
+    };
+  });
+
+  app.put('/api/admin/access', async (req, reply) => {
+    if (env.envAllowedRanges) return reply.code(409).send({ error: 'Über ADMIN_ALLOWED_IPS festgelegt' });
+    const input = adminAccessSchema.parse(req.body);
+    const ranges = [...new Set(input.allowedRanges.map((r) => r.trim()).filter(Boolean))];
+    for (const r of ranges) {
+      try {
+        parseRanges([r]);
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message, issues: [{ path: r, message: 'invalid' }] });
+      }
+    }
+    // Saving a list that excludes yourself would lock you out immediately.
+    if (!ipAllowed(ranges, req.ip)) {
+      return reply.code(422).send({ error: 'Die eigene IP-Adresse liegt nicht in den Bereichen', code: 'lockout' });
+    }
+    const saved = await store.saveAccess({ allowedRanges: ranges });
+    req.log.info({ by: by(req), ranges }, 'Admin-IP-Bereiche geändert');
+    return { ...saved, managedByEnv: false, clientIp: req.ip } satisfies AdminAccessInfo;
+  });
 
   app.addContentTypeParser(IMAGE_TYPES, { parseAs: 'buffer', bodyLimit: MAX_LOGO_BYTES }, (_req, body, done) =>
     done(null, body),

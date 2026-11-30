@@ -2,19 +2,28 @@
 
 > **Disclaimer:** AI was used heavily in this project.
 
-Interne Startseite für Microsoft Edge: Google-Suche, Links zu ERP, DMS und weiteren Systemen, Statusmeldungen zu Ausfällen und ein Adminbereich. Anmeldung per SSO mit Microsoft Entra ID, Betrieb als Container in Azure.
+Interne Startseite für Microsoft Edge: Websuche, Links zu ERP, DMS und weiteren Systemen, Statusmeldungen zu Ausfällen und ein Adminbereich. Bewusst einfach gehalten: Mitarbeitende brauchen kein Konto, es gibt genau einen Admin aus der Konfiguration, keine Datenbank und kein SSO. Betrieb als Container in Azure.
 
 Die vollständige Spezifikation steht in [SPEC.md](SPEC.md).
 
 ## Funktionen
 
-- Suchfeld mit direkter Google-Suche (Anbieter konfigurierbar) und Vorschlägen aus den internen Links
-- Links nach Kategorien, Favoriten per Stern, eigene Links pro Person
+- Suchfeld mit Google, Bing oder DuckDuckGo (pro Person wählbar) und Vorschlägen aus den internen Links
+- Links nach Kategorien, Favoriten per Stern, eigene Links
 - Statusmeldungen (Störung, Warnung, Wartung, Info, Behoben) mit Zeitsteuerung, automatische Aktualisierung jede Minute
-- Hell- und Dunkelmodus (folgt dem System oder fest gewählt)
-- Persönliches Layout: Reihenfolge und Sichtbarkeit von Sektionen und Kategorien, Dichte, Spalten, Liste oder Kacheln
-- Adminbereich für Admins (Entra-App-Rolle `Enterpage.Admin`): Branding mit Logo hell/dunkel, Suche, Links, Meldungen, Standard-Layout, Import/Export
-- Lokale Konten (Admin und Benutzer) über ENV für lokale Tests oder als Notzugang
+- Hell- und Dunkelmodus, Deutsch, Französisch, Italienisch, Englisch (Browsersprache oder frei wählbar)
+- Kurzes Onboarding beim ersten Besuch: Sprache, Name (optional, für die Begrüssung), Suchmaschine
+- Persönliche Einstellungen nur im Browser, mit Sicherung als Datei (Export und Import)
+- Offline-Betrieb: Ist der Server nicht erreichbar, bleibt die zuletzt geladene Seite nutzbar (ohne Statusmeldungen, mit Hinweis)
+- Ein paar Easter Eggs (abschaltbar), Details in der SPEC
+- Adminbereich unter `/admin`: Branding mit Logo hell/dunkel, Suche, Links, Meldungen, Standard-Layout, Import/Export, erlaubte IP-Bereiche
+
+## Sicherheit in Kürze
+
+- Die Startseite ist nur lesend, setzt keine Cookies und speichert nichts über Personen.
+- Ein Admin-Konto aus `ADMIN_USERNAME`/`ADMIN_PASSWORD`, Rate-Limit beim Login, verschlüsseltes Cookie nur für `/api/admin`.
+- Adminbereich nur aus erlaubten IP-Bereichen (im Adminbereich oder per `ADMIN_ALLOWED_IPS`), sonst 404.
+- Zur Laufzeit nur Fastify mit vier offiziellen Plugins und Zod.
 
 ## Schnellstart lokal
 
@@ -26,9 +35,13 @@ npm install
 npm run dev
 ```
 
-Danach http://localhost:5173 öffnen und mit `admin` / `admin-lokal-123` oder `user` / `user-lokal-1234` anmelden (Werte aus `.env`).
+Startseite: http://localhost:5173. Adminbereich: http://localhost:5173/admin mit `admin` / `admin-lokal-123` (Werte aus `.env`).
 
 Daten landen im Ordner `data/` (in `.gitignore`).
+
+## Releases
+
+Jede Version erscheint als Container-Image `ghcr.io/eliasthecactus/enterpage` und als GitHub-Release mit fertigem Paket für Linux. Abhängigkeiten werden wöchentlich aktualisiert und automatisch veröffentlicht, Server holen neue Versionen selbst. Details in [docs/updates.md](docs/updates.md).
 
 ## Produktions-Image lokal testen
 
@@ -46,16 +59,19 @@ Danach http://localhost:8080.
 | `npm run build` | Frontend nach `dist/web`, Server nach `dist/server` |
 | `npm start` | Gebaute App starten |
 | `npm test` | API-Tests (Vitest) |
-| `npm run typecheck` | TypeScript-Prüfung für Server und Frontend |
+| `npm run typecheck` | TypeScript-Prüfung für Server und Frontend, inkl. Vollständigkeit der Übersetzungen |
 
 ## Projektstruktur
 
 ```
-shared/        Zod-Schemas und Typen für Server und Frontend
-server/src/    Fastify-API, Auth (OIDC, lokal), Storage (Datei, Azure Blob)
-server/test/   API-Tests
-web/           React-Frontend (Vite)
-docs/          Azure-Deployment, Edge-Richtlinien
+shared/          Zod-Schemas und Typen für Server und Frontend
+server/src/      Fastify: öffentliche API, Admin-API, IP-Prüfung, Dateispeicher
+server/test/     API-Tests
+web/src/         React-Frontend (Vite)
+web/src/i18n/    Texte in de, fr, it, en
+deploy/linux/    systemd-Units und Update-Skript für Linux ohne Docker
+docs/            Azure, Linux-Server, Updates, Edge-Richtlinien
+.github/         CI, Release nach GHCR, Dependabot
 ```
 
 ## Konfiguration
@@ -65,4 +81,6 @@ Alle Einstellungen laufen über Umgebungsvariablen, siehe [.env.example](.env.ex
 ## Deployment
 
 - Azure Container Apps: [docs/azure-deployment.md](docs/azure-deployment.md)
+- Linux-Server ohne Docker (systemd, Reverse Proxy): [docs/linux-server.md](docs/linux-server.md)
+- Releases, GHCR-Image und automatische Updates: [docs/updates.md](docs/updates.md)
 - Edge-Startseite per Intune oder GPO: [docs/edge-policy.md](docs/edge-policy.md)

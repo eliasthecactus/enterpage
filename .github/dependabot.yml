@@ -1,0 +1,35 @@
+# Weekly updates on Sunday, so the Monday release (release.yml) already contains them.
+# Patch and minor updates are merged automatically after CI (see ci.yml, job "automerge").
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "02:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 10
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "02:00"
+      timezone: Europe/Zurich
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base image (node:24-alpine). New Node majors arrive as separate PRs and are not merged automatically.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "02:00"
+      timezone: Europe/Zurich

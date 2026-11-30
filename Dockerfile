@@ -10,7 +10,11 @@ RUN npm run build && npm prune --omit=dev
 
 # ---------- runtime ----------
 FROM node:24-alpine
-ENV NODE_ENV=production \
+# Security patches of the base system at build time. The release workflow rebuilds weekly.
+RUN apk upgrade --no-cache
+ARG VERSION=dev
+ENV ENTERPAGE_VERSION=$VERSION \
+    NODE_ENV=production \
     PORT=8080 \
     WEB_DIR=/app/dist/web \
     DATA_DIR=/data

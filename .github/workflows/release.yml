@@ -1,0 +1,218 @@
+# Publishes enterpage:
+#   - container image to GHCR (linux/amd64 + linux/arm64), tags X.Y.Z, X.Y and latest
+#   - GitHub release with a ready-to-run bundle for Linux servers without Docker
+#
+# Triggers:
+#   - tag push vX.Y.Z: release exactly that version
+#   - every Monday (schedule): if main has new commits since the last release (e.g. merged
+#     Dependabot updates), tag the next patch version and release it. Without new commits the
+#     current version is rebuilt on a fresh base image, so OS security patches arrive anyway.
+#   - manual run (workflow_dispatch), optionally with a minor or major bump
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump if main has new commits
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the new tag
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      rebuild: ${{ steps.v.outputs.rebuild }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1)
+          if [[ -z "$last" ]]; then
+            next="v$(node -p "require('./package.json').version")"
+          elif [[ -z "$(git log --oneline "$last..HEAD")" ]]; then
+            echo "No new commits since $last: rebuilding it on a fresh base image."
+            echo "version=${last#v}" >> "$GITHUB_OUTPUT"
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            case "$BUMP" in
+              major) next="v$((major + 1)).0.0" ;;
+              minor) next="v$major.$((minor + 1)).0" ;;
+              *)     next="v$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+          git tag "$next"
+          git push origin "$next"
+          echo "Tagged $next"
+          echo "version=${next#v}" >> "$GITHUB_OUTPUT"
+          echo "rebuild=false" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  image:
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - id: name
+        # Registry names must be lower case.
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}},value=v${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=enterpage
+            org.opencontainers.image.description=Interne Startseite für Microsoft Edge
+            org.opencontainers.image.version=${{ env.VERSION }}
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # Always start from the newest node:24-alpine and run apk upgrade again.
+          pull: true
+          no-cache: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  bundle:
+    # A rebuild keeps the existing release files; only the image gets the fresh base.
+    if: needs.version.outputs.rebuild != 'true'
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - run: npm run build
+      - run: npm prune --omit=dev
+      - name: Pack bundle
+        run: |
+          set -euo pipefail
+          mkdir -p out/enterpage
+          cp -r dist package.json package-lock.json node_modules out/enterpage/
+          mkdir -p out/enterpage/deploy
+          cp -r deploy/linux out/enterpage/deploy/
+          echo "$VERSION" > out/enterpage/VERSION
+          tar -C out -czf "enterpage-$VERSION.tar.gz" enterpage
+          sha256sum "enterpage-$VERSION.tar.gz" > "enterpage-$VERSION.tar.gz.sha256"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: enterpage-${{ env.VERSION }}.tar.gz
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v$VERSION" \
+            "enterpage-$VERSION.tar.gz" "enterpage-$VERSION.tar.gz.sha256" \
+            --title "enterpage $VERSION" --generate-notes --verify-tag
+
+  # Optional: roll the new image out to Azure Container Apps.
+  # Active only when the repository variable AZURE_CONTAINERAPP_NAME is set (see docs/updates.md).
+  deploy-azure:
+    if: vars.AZURE_CONTAINERAPP_NAME != ''
+    needs: [version, image]
+    runs-on: ubuntu-latest
+    # Fixed OIDC subject "environment:production" for the Azure federated credential,
+    # and the place for an optional approval rule.
+    environment: production
+    permissions:
+      id-token: write
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Update container app
+        # By digest, so a rebuild of the same version is picked up too.
+        run: |
+          az containerapp update \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --name "${{ vars.AZURE_CONTAINERAPP_NAME }}" \
+            --image "${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}"

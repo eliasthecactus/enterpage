@@ -1,15 +1,8 @@
 import type { ReactNode } from 'react';
-import type { Severity, StatusMessage } from '../../../shared/schema';
+import type { PublicStatus, Severity } from '../../../shared/schema';
+import { useT, type Messages } from '../i18n';
 import { relativeDay } from '../util';
 import { AlertIcon, CheckCircleIcon, CloseIcon, InfoIcon, WrenchIcon, XCircleIcon } from './Icons';
-
-export const SEVERITY_LABELS: Record<Severity, string> = {
-  outage: 'Störung',
-  warning: 'Warnung',
-  maintenance: 'Wartung',
-  info: 'Info',
-  resolved: 'Behoben',
-};
 
 export const SeverityIcon = ({ severity }: { severity: Severity }) => {
   switch (severity) {
@@ -44,20 +37,21 @@ export function Linkify({ text }: { text: string }) {
   return <>{parts}</>;
 }
 
-function timeText(m: StatusMessage) {
+function timeText(m: PublicStatus, t: Messages) {
   const now = new Date();
   const bits: string[] = [];
   if (m.startsAt) {
     const s = new Date(m.startsAt);
-    bits.push(s > now ? `ab ${relativeDay(s)}` : `seit ${relativeDay(s)}`);
+    bits.push(s > now ? t.status.from(relativeDay(s, t)) : t.status.since(relativeDay(s, t)));
   } else {
-    bits.push(`gemeldet ${relativeDay(new Date(m.createdAt))}`);
+    bits.push(t.status.reported(relativeDay(new Date(m.createdAt), t)));
   }
-  if (m.endsAt) bits.push(`bis ${relativeDay(new Date(m.endsAt))}`);
+  if (m.endsAt) bits.push(t.status.until(relativeDay(new Date(m.endsAt), t)));
   return bits.join(' · ');
 }
 
-export function StatusCard({ m, onDismiss }: { m: StatusMessage; onDismiss?: () => void }) {
+export function StatusCard({ m, onDismiss }: { m: PublicStatus; onDismiss?: () => void }) {
+  const t = useT();
   return (
     <article className={`status status-${m.severity}`} role={m.severity === 'outage' ? 'alert' : undefined}>
       <span className="status-icon">
@@ -66,7 +60,7 @@ export function StatusCard({ m, onDismiss }: { m: StatusMessage; onDismiss?: () 
       <div>
         <div className="status-head">
           <strong>{m.title}</strong>
-          <span className="badge">{SEVERITY_LABELS[m.severity]}</span>
+          <span className="badge">{t.status.severity[m.severity]}</span>
           {m.service && <span className="badge" style={{ ['--c' as string]: 'var(--text-muted)' }}>{m.service}</span>}
         </div>
         {m.body && (
@@ -74,10 +68,10 @@ export function StatusCard({ m, onDismiss }: { m: StatusMessage; onDismiss?: () 
             <Linkify text={m.body} />
           </p>
         )}
-        <div className="status-time">{timeText(m)}</div>
+        <div className="status-time">{timeText(m, t)}</div>
       </div>
       {onDismiss ? (
-        <button className="icon-btn" onClick={onDismiss} aria-label={`Meldung "${m.title}" ausblenden`}>
+        <button className="icon-btn" onClick={onDismiss} aria-label={t.status.dismiss(m.title)}>
           <CloseIcon size={16} />
         </button>
       ) : (

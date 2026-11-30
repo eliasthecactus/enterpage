@@ -1,15 +1,8 @@
-import type { Category, SectionId, UserLayout } from '../../../shared/schema';
+import type { Category, UserLayout } from '../../../shared/schema';
+import { useT } from '../i18n';
 import { orderedCategories } from '../util';
 import { OrderList } from './OrderList';
 import { Segmented } from './Segmented';
-
-export const SECTION_LABELS: Record<SectionId, string> = {
-  status: 'Statusmeldungen',
-  search: 'Suche',
-  favorites: 'Favoriten',
-  links: 'Links',
-  personal: 'Eigene Links',
-};
 
 interface Props {
   layout: UserLayout;
@@ -21,6 +14,8 @@ interface Props {
 }
 
 export function LayoutEditor({ layout, categories, onChange, lockStatus, hidePersonal }: Props) {
+  const t = useT();
+  const l = t.layout;
   const set = <K extends keyof UserLayout>(key: K, value: UserLayout[K]) => onChange({ ...layout, [key]: value });
   const toggleIn = (key: 'hiddenCategories' | 'collapsedCategories', id: string, on: boolean) =>
     set(key, on ? [...new Set([...layout[key], id])] : layout[key].filter((x) => x !== id));
@@ -30,46 +25,46 @@ export function LayoutEditor({ layout, categories, onChange, lockStatus, hidePer
   return (
     <>
       <div className="group">
-        <h3>Darstellung</h3>
+        <h3>{l.appearance}</h3>
         <Segmented
-          label="Farbschema"
+          label={l.colorScheme}
           value={layout.theme}
           onChange={(v) => set('theme', v)}
           options={[
-            { value: 'system', label: 'System' },
-            { value: 'light', label: 'Hell' },
-            { value: 'dark', label: 'Dunkel' },
+            { value: 'system', label: l.system },
+            { value: 'light', label: l.light },
+            { value: 'dark', label: l.dark },
           ]}
         />
         <Segmented
-          label="Dichte"
+          label={l.density}
           value={layout.density}
           onChange={(v) => set('density', v)}
           options={[
-            { value: 'comfortable', label: 'Komfortabel' },
-            { value: 'compact', label: 'Kompakt' },
+            { value: 'comfortable', label: l.comfortable },
+            { value: 'compact', label: l.compact },
           ]}
         />
       </div>
 
       <div className="group">
-        <h3>Links</h3>
+        <h3>{l.links}</h3>
         <Segmented
-          label="Linkdarstellung"
+          label={l.linkStyle}
           value={layout.linkStyle}
           onChange={(v) => set('linkStyle', v)}
           options={[
-            { value: 'list', label: 'Liste' },
-            { value: 'cards', label: 'Kacheln' },
+            { value: 'list', label: l.list },
+            { value: 'cards', label: l.cards },
           ]}
         />
         <Segmented<string>
-          label="Spalten"
+          label={l.columns}
           value={String(layout.columns)}
           onChange={(v) => set('columns', v === 'auto' ? 'auto' : (Number(v) as 2 | 3 | 4))}
           options={[
-            { value: 'auto', label: 'Auto' },
-            { value: '2', label: '2 Spalten' },
+            { value: 'auto', label: l.auto },
+            { value: '2', label: l.twoColumns },
             { value: '3', label: '3' },
             { value: '4', label: '4' },
           ]}
@@ -77,21 +72,21 @@ export function LayoutEditor({ layout, categories, onChange, lockStatus, hidePer
       </div>
 
       <div className="group">
-        <h3>Kopfbereich</h3>
+        <h3>{l.header}</h3>
         <label className="check">
           <input type="checkbox" checked={layout.showGreeting} onChange={(e) => set('showGreeting', e.target.checked)} />
-          Begrüssung anzeigen
+          {l.showGreeting}
         </label>
         <label className="check">
           <input type="checkbox" checked={layout.showClock} onChange={(e) => set('showClock', e.target.checked)} />
-          Datum und Uhrzeit anzeigen
+          {l.showClock}
         </label>
       </div>
 
       <div className="group">
-        <h3>Sektionen</h3>
+        <h3>{l.sections}</h3>
         <OrderList
-          label="Reihenfolge der Sektionen"
+          label={l.sectionOrder}
           items={sections}
           getKey={(s) => s.id}
           onChange={(items) => {
@@ -101,7 +96,7 @@ export function LayoutEditor({ layout, categories, onChange, lockStatus, hidePer
           render={(s) => {
             const locked = s.id === 'status' && lockStatus;
             return (
-              <label className="check" title={locked ? 'Während einer Störung immer sichtbar' : undefined}>
+              <label className="check" title={locked ? l.lockedDuringOutage : undefined}>
                 <input
                   type="checkbox"
                   checked={s.visible || !!locked}
@@ -113,7 +108,7 @@ export function LayoutEditor({ layout, categories, onChange, lockStatus, hidePer
                     )
                   }
                 />
-                {SECTION_LABELS[s.id]}
+                {l.sectionLabels[s.id]}
               </label>
             );
           }}
@@ -122,9 +117,9 @@ export function LayoutEditor({ layout, categories, onChange, lockStatus, hidePer
 
       {cats.length > 0 && (
         <div className="group">
-          <h3>Kategorien</h3>
+          <h3>{l.categories}</h3>
           <OrderList
-            label="Reihenfolge der Kategorien"
+            label={l.categoryOrder}
             items={cats}
             getKey={(c) => c.id}
             onChange={(items) => set('categoryOrder', items.map((c) => c.id))}

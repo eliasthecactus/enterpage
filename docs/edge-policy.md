@@ -39,8 +39,12 @@ Windows Registry Editor Version 5.00
 
 Kontrolle in Edge unter `edge://policy`.
 
-## Hinweise zur Anmeldung
+## Hinweise zu den persönlichen Einstellungen
 
-- Auf Entra-joined oder hybrid-joined Geräten mit Edge-Arbeitsprofil läuft die SSO-Anmeldung ohne Klick (Primary Refresh Token).
-- Ist ausschliesslich SSO konfiguriert, leitet enterpage nicht angemeldete Aufrufe direkt zu Entra ID weiter. Es erscheint keine eigene Loginseite.
-- Die Session gilt standardmässig 12 Stunden (`SESSION_MAX_AGE_HOURS`) und verlängert sich bei jedem Seitenaufruf.
+- Die Startseite braucht keine Anmeldung. Name, Sprache, Suchmaschine, Layout, Favoriten und eigene Links speichert jeder Browser selbst (localStorage der Seite).
+- Edge synchronisiert diese Daten nicht zwischen Geräten. Wer das Gerät wechselt, nimmt die Einstellungen über "Einstellungen > Sicherung" mit.
+- Löscht Edge beim Beenden Cookies und Websitedaten (Richtlinie `ClearBrowsingDataOnExit` oder Einstellung der Person), gehen die Einstellungen verloren. Dann die Startseite als Ausnahme eintragen und vorher auf einem Testgerät prüfen:
+
+| Policy | Wert |
+| --- | --- |
+| `SaveCookiesOnExit` | `https://<host>` |
