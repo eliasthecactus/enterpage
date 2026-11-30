@@ -1,0 +1,20 @@
+# Lokaler Test des Produktions-Images: docker compose up --build
+services:
+  enterpage:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      PUBLIC_URL: http://localhost:8080
+      SESSION_SECRET: ${SESSION_SECRET:-lokaler-test-schluessel-nicht-produktiv-verwenden}
+      LOCAL_ADMIN_USERNAME: ${LOCAL_ADMIN_USERNAME:-admin}
+      LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:-admin-lokal-123}
+      LOCAL_USER_USERNAME: ${LOCAL_USER_USERNAME:-user}
+      LOCAL_USER_PASSWORD: ${LOCAL_USER_PASSWORD:-user-lokal-1234}
+      NODE_ENV: development
+      STORAGE_DRIVER: file
+    volumes:
+      - enterpage-data:/data
+
+volumes:
+  enterpage-data:
