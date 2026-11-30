@@ -306,7 +306,7 @@ Schritt-für-Schritt-Anleitung: [docs/azure-deployment.md](docs/azure-deployment
 
 **Linux-Server ohne Docker:** systemd-Dienst mit gehärteter Unit (eigener Benutzer, Code nur lesbar, Daten in `/var/lib/enterpage`), davor Caddy oder nginx für HTTPS. Installation aus dem fertigen Release-Paket, ohne Build auf dem Server. Anleitung: [docs/linux-server.md](docs/linux-server.md).
 
-**Docker auf eigenem Server:** `docker compose` mit dem GHCR-Image, siehe [docs/updates.md](docs/updates.md).
+**Docker auf eigenem Server:** `docker compose` mit `ghcr.io/eliasthecactus/enterpage:latest`, aktualisiert z. B. per täglichem Timer mit `docker compose pull && docker compose up -d`.
 
 ## 10. Edge als Startseite verteilen
 
@@ -350,8 +350,6 @@ Alternativ per Docker: `docker compose up --build`, danach `http://localhost:808
   - Docker: täglicher Timer mit `docker compose pull`.
   - Azure Container Apps: optionaler Job im Release-Workflow (OIDC, ohne gespeichertes Passwort).
 - `/healthz` meldet die laufende Version.
-
-Details: [docs/updates.md](docs/updates.md).
 
 ## 13. Abgrenzung (nicht in Version 1)
 

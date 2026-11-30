@@ -36,7 +36,7 @@ az containerapp env storage set -g $RG -n $ENV --storage-name enterpage-data \
 
 ## 3. Image bereitstellen
 
-**Variante A, Image aus GHCR (empfohlen):** Der Release-Workflow veröffentlicht jede Version als `ghcr.io/eliasthecactus/enterpage`. Dann entfällt die eigene Registry (`az acr create` in Schritt 2 weglassen). In Schritt 4 `--image ghcr.io/eliasthecactus/enterpage:latest` verwenden und statt `--registry-server`/`--registry-identity` bei privatem Image `--registry-server ghcr.io --registry-username <github-benutzer> --registry-password <token-mit-read-packages>`. Automatische Updates nach jedem Release: [updates.md](updates.md).
+**Variante A, Image aus GHCR (empfohlen):** Der Release-Workflow veröffentlicht jede Version als `ghcr.io/eliasthecactus/enterpage`. Dann entfällt die eigene Registry (`az acr create` in Schritt 2 weglassen). In Schritt 4 `--image ghcr.io/eliasthecactus/enterpage:latest` verwenden und statt `--registry-server`/`--registry-identity` bei privatem Image `--registry-server ghcr.io --registry-username <github-benutzer> --registry-password <token-mit-read-packages>`. Automatische Updates nach jedem Release: Job `deploy-azure` in `.github/workflows/release.yml` (Voraussetzungen im Kommentar dort).
 
 **Variante B, eigene Registry:** ohne lokales Docker direkt in Azure bauen:
 
@@ -135,7 +135,7 @@ az containerapp hostname bind -g $RG -n $APP --hostname $HOST --environment $ENV
 
 ## 9. Update ausrollen
 
-Mit Variante A übernimmt das der Release-Workflow (Job `deploy-azure`, siehe [updates.md](updates.md)). Von Hand:
+Mit Variante A übernimmt das der Release-Workflow (Job `deploy-azure` in `.github/workflows/release.yml`). Von Hand:
 
 ```bash
 az acr build -r $ACR -t enterpage:0.1.1 .

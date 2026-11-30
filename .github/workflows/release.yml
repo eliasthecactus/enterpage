@@ -193,7 +193,10 @@ jobs:
             --title "enterpage $VERSION" --generate-notes --verify-tag
 
   # Optional: roll the new image out to Azure Container Apps.
-  # Active only when the repository variable AZURE_CONTAINERAPP_NAME is set (see docs/updates.md).
+  # Active only when the repository variable AZURE_CONTAINERAPP_NAME is set. Also needed:
+  #   variable AZURE_RESOURCE_GROUP; secrets AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+  #   of an Entra app with a federated credential for subject repo:<owner>/<repo>:environment:production
+  #   and the Contributor role on the container app.
   deploy-azure:
     if: vars.AZURE_CONTAINERAPP_NAME != ''
     needs: [version, image]

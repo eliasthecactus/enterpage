@@ -41,7 +41,7 @@ Daten landen im Ordner `data/` (in `.gitignore`).
 
 ## Releases
 
-Jede Version erscheint als Container-Image `ghcr.io/eliasthecactus/enterpage` und als GitHub-Release mit fertigem Paket für Linux. Abhängigkeiten werden wöchentlich aktualisiert und automatisch veröffentlicht, Server holen neue Versionen selbst. Details in [docs/updates.md](docs/updates.md).
+Jede Version erscheint als Container-Image `ghcr.io/eliasthecactus/enterpage` und als GitHub-Release mit fertigem Paket für Linux. Abhängigkeiten werden wöchentlich aktualisiert und automatisch veröffentlicht, Server holen neue Versionen selbst.
 
 ## Produktions-Image lokal testen
 
@@ -82,5 +82,8 @@ Alle Einstellungen laufen über Umgebungsvariablen, siehe [.env.example](.env.ex
 
 - Azure Container Apps: [docs/azure-deployment.md](docs/azure-deployment.md)
 - Linux-Server ohne Docker (systemd, Reverse Proxy): [docs/linux-server.md](docs/linux-server.md)
-- Releases, GHCR-Image und automatische Updates: [docs/updates.md](docs/updates.md)
 - Edge-Startseite per Intune oder GPO: [docs/edge-policy.md](docs/edge-policy.md)
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).
