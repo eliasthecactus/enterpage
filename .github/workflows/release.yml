@@ -175,7 +175,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out/enterpage
-          cp -r dist package.json package-lock.json node_modules out/enterpage/
+          cp -r dist package.json package-lock.json node_modules LICENSE out/enterpage/
           mkdir -p out/enterpage/deploy
           cp -r deploy/linux out/enterpage/deploy/
           echo "$VERSION" > out/enterpage/VERSION
