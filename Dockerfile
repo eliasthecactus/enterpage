@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---------- build ----------
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -9,7 +9,7 @@ COPY . .
 RUN npm run build && npm prune --omit=dev
 
 # ---------- runtime ----------
-FROM node:24-alpine
+FROM node:25-alpine
 # Security patches of the base system at build time. The release workflow rebuilds weekly.
 RUN apk upgrade --no-cache
 ARG VERSION=dev
