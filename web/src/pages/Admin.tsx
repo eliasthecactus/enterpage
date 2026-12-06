@@ -12,7 +12,9 @@ import {
 } from '../../../shared/schema';
 import { api, ApiError } from '../api';
 import { EditIcon, HomeIcon, LogoutIcon, PlusIcon, TrashIcon, UpIcon, DownIcon } from '../components/Icons';
+import { IconPicker } from '../components/IconPicker';
 import { LayoutEditor } from '../components/LayoutEditor';
+import { CategoryIcon } from '../components/LibIcon';
 import { LinkIcon } from '../components/LinkIcon';
 import { Modal } from '../components/Overlay';
 import { StatusCard } from '../components/StatusList';
@@ -481,6 +483,7 @@ function LinksTab({ config, update }: TabProps) {
   const t = useT();
   const tl = t.admin.links;
   const [editing, setEditing] = useState<{ catId: string; link: Link | null } | null>(null);
+  const [editingCat, setEditingCat] = useState<Category | null>(null);
   const cats = config.categories;
   const setCats = (fn: (c: Category[]) => Category[]) => update((c) => ({ ...c, categories: fn(c.categories) }));
   const patchCat = (id: string, patch: Partial<Category>) => setCats((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
@@ -511,10 +514,16 @@ function LinksTab({ config, update }: TabProps) {
       {cats.map((c, ci) => (
         <div className="admin-cat" key={c.id}>
           <div className="admin-cat-head">
-            <input className="input icon-input" value={c.icon} maxLength={16} placeholder="🙂" aria-label={tl.catIcon} onChange={(e) => patchCat(c.id, { icon: e.target.value })} />
+            <button className="icon-btn cat-icon-btn" onClick={() => setEditingCat(c)} aria-label={tl.catIcon}>
+              {c.icon ? <CategoryIcon icon={c.icon} size={18} /> : <span className="faint">🙂</span>}
+            </button>
             <input className="input" value={c.title} maxLength={80} aria-label={tl.catTitle} onChange={(e) => patchCat(c.id, { title: e.target.value })} />
+            <RangesBadge include={c.includeRanges} exclude={c.excludeRanges} />
             <span className="grow" style={{ flex: 1 }} />
             <div className="row-actions">
+              <button className="icon-btn" onClick={() => setEditingCat(c)} aria-label={tl.catEdit(c.title)}>
+                <EditIcon size={16} />
+              </button>
               <button className="icon-btn" disabled={ci === 0} onClick={() => setCats((cs) => moveItem(cs, ci, -1))} aria-label={tl.catUp}>
                 <UpIcon size={16} />
               </button>
@@ -541,11 +550,7 @@ function LinksTab({ config, update }: TabProps) {
                 <div className="grow">
                   <div className="link-title">
                     {l.title}
-                    {(l.includeRanges.length > 0 || l.excludeRanges.length > 0) && (
-                      <span className="badge" style={{ marginLeft: 8 }} title={tl.rangesBadgeTitle(l.includeRanges, l.excludeRanges)}>
-                        {tl.rangesBadge}
-                      </span>
-                    )}
+                    <RangesBadge include={l.includeRanges} exclude={l.excludeRanges} />
                   </div>
                   <div className="url">{l.url}</div>
                 </div>
@@ -575,7 +580,10 @@ function LinksTab({ config, update }: TabProps) {
       ))}
 
       <div>
-        <button className="btn" onClick={() => setCats((cs) => [...cs, { id: slugId('kategorie'), title: tl.newCategory, icon: '', links: [] }])}>
+        <button
+          className="btn"
+          onClick={() => setCats((cs) => [...cs, { id: slugId('kategorie'), title: tl.newCategory, icon: '', links: [], includeRanges: [], excludeRanges: [] }])}
+        >
           <PlusIcon size={16} /> {tl.addCategory}
         </button>
       </div>
@@ -589,7 +597,109 @@ function LinksTab({ config, update }: TabProps) {
           onSave={(catId, link) => saveLink(catId, link, editing.link ? editing.catId : null)}
         />
       )}
+      {editingCat && (
+        <CategoryForm
+          category={editingCat}
+          onCancel={() => setEditingCat(null)}
+          onSave={(patch) => {
+            patchCat(editingCat.id, patch);
+            setEditingCat(null);
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+function RangesBadge({ include, exclude }: { include: string[]; exclude: string[] }) {
+  const tl = useT().admin.links;
+  if (include.length === 0 && exclude.length === 0) return null;
+  return (
+    <span className="badge" style={{ marginLeft: 8, flex: 'none' }} title={tl.rangesBadgeTitle(include, exclude)}>
+      {tl.rangesBadge}
+    </span>
+  );
+}
+
+/** The two IP range fields of a link or category. Returns null and an error text when an entry is invalid. */
+function useRangeFields(initial: { includeRanges: string[]; excludeRanges: string[] }) {
+  const tl = useT().admin.links;
+  const [include, setInclude] = useState(initial.includeRanges.join('\n'));
+  const [exclude, setExclude] = useState(initial.excludeRanges.join('\n'));
+  const fields = (
+    <div className="form-grid">
+      <label className="field">
+        <span>{tl.includeRanges}</span>
+        <textarea className="textarea mono" rows={3} value={include} spellCheck={false} placeholder={'10.20.0.0/16'} onChange={(e) => setInclude(e.target.value)} />
+        <small>{tl.includeHint}</small>
+      </label>
+      <label className="field">
+        <span>{tl.excludeRanges}</span>
+        <textarea className="textarea mono" rows={3} value={exclude} spellCheck={false} placeholder={'10.20.5.0/24'} onChange={(e) => setExclude(e.target.value)} />
+        <small>{tl.excludeHint}</small>
+      </label>
+    </div>
+  );
+  const read = (): { ranges: { includeRanges: string[]; excludeRanges: string[] } } | { error: string } => {
+    const includeRanges = splitRanges(include);
+    const excludeRanges = splitRanges(exclude);
+    const bad = [...includeRanges, ...excludeRanges].filter((r) => !looksLikeRange(r));
+    if (bad.length) return { error: tl.invalidRanges(bad) };
+    return { ranges: { includeRanges: includeRanges.slice(0, 50), excludeRanges: excludeRanges.slice(0, 50) } };
+  };
+  return { fields, read };
+}
+
+function CategoryForm(props: { category: Category; onCancel: () => void; onSave: (patch: Partial<Category>) => void }) {
+  const t = useT();
+  const tl = t.admin.links;
+  const [title, setTitle] = useState(props.category.title);
+  const [icon, setIcon] = useState(props.category.icon);
+  const ranges = useRangeFields(props.category);
+  const [err, setErr] = useState('');
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = ranges.read();
+    if ('error' in r) {
+      setErr(r.error);
+      return;
+    }
+    props.onSave({ title: title.trim() || props.category.title, icon: icon.trim(), ...r.ranges });
+  };
+
+  return (
+    <Modal
+      title={tl.catFormTitle}
+      onClose={props.onCancel}
+      footer={
+        <>
+          <button className="btn" onClick={props.onCancel}>{t.common.cancel}</button>
+          <button className="btn btn-primary" type="submit" form="cat-form">{t.common.apply}</button>
+        </>
+      }
+    >
+      <form id="cat-form" onSubmit={submit} className="group">
+        <label className="field">
+          <span>{t.common.title}</span>
+          <input className="input" value={title} maxLength={80} required autoFocus onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <div className="field">
+          <span>{tl.icon}</span>
+          <IconPicker
+            value={icon}
+            onChange={setIcon}
+            maxLength={40}
+            label={tl.catIcon}
+            placeholder={tl.catIconPlaceholder}
+            preview={<span className="link-icon lib">{icon ? <CategoryIcon icon={icon} size={18} /> : null}</span>}
+          />
+        </div>
+        {ranges.fields}
+        <small className="muted">{tl.catRangesNote}</small>
+        {err && <div className="error-box">{err}</div>}
+      </form>
+    </Modal>
   );
 }
 
@@ -601,8 +711,7 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
     props.link ?? { id: '', title: '', url: 'https://', description: '', icon: '', keywords: [], openInNewTab: false, includeRanges: [], excludeRanges: [] },
   );
   const [keywords, setKeywords] = useState(l.keywords.join(', '));
-  const [include, setInclude] = useState(l.includeRanges.join('\n'));
-  const [exclude, setExclude] = useState(l.excludeRanges.join('\n'));
+  const ranges = useRangeFields(l);
   const [err, setErr] = useState('');
 
   const submit = (e: React.FormEvent) => {
@@ -614,11 +723,9 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
       setErr(tl.invalidUrl);
       return;
     }
-    const includeRanges = splitRanges(include);
-    const excludeRanges = splitRanges(exclude);
-    const bad = [...includeRanges, ...excludeRanges].filter((r) => !looksLikeRange(r));
-    if (bad.length) {
-      setErr(tl.invalidRanges(bad));
+    const r = ranges.read();
+    if ('error' in r) {
+      setErr(r.error);
       return;
     }
     props.onSave(catId, {
@@ -627,8 +734,7 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
       title: l.title.trim(),
       url: l.url.trim(),
       keywords: keywords.split(',').map((k) => k.trim()).filter(Boolean).slice(0, 20),
-      includeRanges: includeRanges.slice(0, 50),
-      excludeRanges: excludeRanges.slice(0, 50),
+      ...r.ranges,
     });
   };
 
@@ -656,20 +762,25 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
           <span>{tl.description}</span>
           <input className="input" value={l.description} maxLength={200} onChange={(e) => setL({ ...l, description: e.target.value })} />
         </label>
-        <div className="form-grid">
-          <label className="field">
-            <span>{tl.icon}</span>
-            <input className="input" value={l.icon} maxLength={500} placeholder={tl.iconPlaceholder} onChange={(e) => setL({ ...l, icon: e.target.value })} />
-            <small>{tl.iconHint}</small>
-          </label>
-          <label className="field">
-            <span>{tl.category}</span>
-            <select className="select" value={catId} onChange={(e) => setCatId(e.target.value)}>
-              {props.categories.map((c) => (
-                <option key={c.id} value={c.id}>{c.title}</option>
-              ))}
-            </select>
-          </label>
+        <label className="field">
+          <span>{tl.category}</span>
+          <select className="select" value={catId} onChange={(e) => setCatId(e.target.value)}>
+            {props.categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.title}</option>
+            ))}
+          </select>
+        </label>
+        <div className="field">
+          <span>{tl.icon}</span>
+          <IconPicker
+            value={l.icon}
+            onChange={(icon) => setL({ ...l, icon })}
+            maxLength={500}
+            label={tl.icon}
+            placeholder={tl.iconPlaceholder}
+            preview={<LinkIcon key={l.icon} icon={l.icon} url={l.url} title={l.title || '?'} />}
+          />
+          <small>{tl.iconHint}</small>
         </div>
         <label className="field">
           <span>{tl.keywords}</span>
@@ -678,18 +789,7 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
         <label className="check">
           <input type="checkbox" checked={l.openInNewTab} onChange={(e) => setL({ ...l, openInNewTab: e.target.checked })} /> {tl.newTab}
         </label>
-        <div className="form-grid">
-          <label className="field">
-            <span>{tl.includeRanges}</span>
-            <textarea className="textarea mono" rows={3} value={include} spellCheck={false} placeholder={'10.20.0.0/16'} onChange={(e) => setInclude(e.target.value)} />
-            <small>{tl.includeHint}</small>
-          </label>
-          <label className="field">
-            <span>{tl.excludeRanges}</span>
-            <textarea className="textarea mono" rows={3} value={exclude} spellCheck={false} placeholder={'10.20.5.0/24'} onChange={(e) => setExclude(e.target.value)} />
-            <small>{tl.excludeHint}</small>
-          </label>
-        </div>
+        {ranges.fields}
         {err && <div className="error-box">{err}</div>}
       </form>
     </Modal>

@@ -16,6 +16,7 @@ import {
 import { api } from '../api';
 import { ChevronIcon, CloseIcon, PlusIcon, SettingsIcon, StarIcon } from '../components/Icons';
 import { LayoutEditor } from '../components/LayoutEditor';
+import { CategoryIcon } from '../components/LibIcon';
 import { LinkIcon } from '../components/LinkIcon';
 import { Logo } from '../components/Logo';
 import { Drawer } from '../components/Overlay';
@@ -522,7 +523,7 @@ function LinksSection(props: {
           <div key={c.id} className={`card cat${collapsed ? ' collapsed' : ''}`}>
             <div className="cat-head">
               <button className="cat-toggle" aria-expanded={!collapsed} onClick={() => toggleCollapse(c.id)}>
-                {c.icon && <span aria-hidden>{c.icon}</span>}
+                <CategoryIcon icon={c.icon} />
                 <h3>{c.title}</h3>
                 <span className="faint" style={{ fontSize: 13 }}>
                   {c.links.length}

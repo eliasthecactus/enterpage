@@ -267,6 +267,17 @@ export const de = {
       rangesBadge: 'IP',
       rangesBadgeTitle: (include: string[], exclude: string[]) =>
         [include.length ? `Nur: ${include.join(', ')}` : '', exclude.length ? `Ohne: ${exclude.join(', ')}` : ''].filter(Boolean).join(' · '),
+      catEdit: (title: string) => `Kategorie ${title} bearbeiten`,
+      catFormTitle: 'Kategorie bearbeiten',
+      catIconPlaceholder: 'Emoji',
+      catRangesNote: 'Die Bereiche gelten für die ganze Kategorie. Die Bereiche einzelner Links gelten zusätzlich.',
+    },
+    icons: {
+      library: 'Bibliothek',
+      search: 'Icon suchen (englisch, z. B. truck, mail)',
+      clear: 'Icon entfernen',
+      none: 'Kein passendes Icon',
+      fromLibrary: (name: string) => `Aus der Bibliothek: ${name}`,
     },
     status: {
       intro: 'Änderungen wirken sofort. Die Startseite holt Meldungen jede Minute neu.',

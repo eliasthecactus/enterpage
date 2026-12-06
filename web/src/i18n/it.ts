@@ -266,6 +266,17 @@ export const it: Messages = {
       rangesBadge: 'IP',
       rangesBadgeTitle: (include, exclude) =>
         [include.length ? `Solo: ${include.join(', ')}` : '', exclude.length ? `Tranne: ${exclude.join(', ')}` : ''].filter(Boolean).join(' · '),
+      catEdit: (title) => `Modifica categoria ${title}`,
+      catFormTitle: 'Modifica categoria',
+      catIconPlaceholder: 'Emoji',
+      catRangesNote: 'Gli intervalli valgono per tutta la categoria. Quelli dei singoli link si aggiungono.',
+    },
+    icons: {
+      library: 'Libreria',
+      search: 'Cerca icona (in inglese, ad es. truck, mail)',
+      clear: 'Rimuovi icona',
+      none: 'Nessuna icona corrispondente',
+      fromLibrary: (name) => `Dalla libreria: ${name}`,
     },
     status: {
       intro: 'Le modifiche hanno effetto subito. La pagina iniziale aggiorna i messaggi ogni minuto.',

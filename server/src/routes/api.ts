@@ -20,18 +20,18 @@ function appVersion(): string {
 
 /**
  * Leaves out who changed what: the start page is public.
- * Links limited to other IP ranges are removed, along with categories that are empty only because of that.
- * The ranges themselves stay on the server.
+ * Categories and links limited to other IP ranges are removed, as are categories that are empty only because
+ * of their links' ranges. The ranges themselves stay on the server.
  */
 function publicConfig({ updatedAt: _a, updatedBy: _b, ...config }: SiteConfig, ip: string): PublicConfig {
   const categories = config.categories
-    .map((cat) => ({
-      ...cat,
-      links: cat.links
-        .filter((link) => visibleFor(link, ip))
-        .map((link) => ({ ...link, includeRanges: [], excludeRanges: [] })),
-    }))
-    .filter((cat, i) => cat.links.length > 0 || config.categories[i].links.length === 0);
+    .filter((cat) => visibleFor(cat, ip))
+    .map((cat) => {
+      const links = cat.links.filter((link) => visibleFor(link, ip)).map((link) => ({ ...link, includeRanges: [], excludeRanges: [] }));
+      return { cat: { ...cat, links, includeRanges: [], excludeRanges: [] }, emptied: links.length === 0 && cat.links.length > 0 };
+    })
+    .filter((x) => !x.emptied)
+    .map((x) => x.cat);
   return { ...config, categories };
 }
 

@@ -267,6 +267,17 @@ export const fr: Messages = {
       rangesBadge: 'IP',
       rangesBadgeTitle: (include, exclude) =>
         [include.length ? `Uniquement : ${include.join(', ')}` : '', exclude.length ? `Sauf : ${exclude.join(', ')}` : ''].filter(Boolean).join(' · '),
+      catEdit: (title) => `Modifier la catégorie ${title}`,
+      catFormTitle: 'Modifier la catégorie',
+      catIconPlaceholder: 'Emoji',
+      catRangesNote: 'Les plages s’appliquent à toute la catégorie. Les plages des liens s’y ajoutent.',
+    },
+    icons: {
+      library: 'Bibliothèque',
+      search: 'Rechercher une icône (en anglais, p. ex. truck, mail)',
+      clear: 'Retirer l’icône',
+      none: 'Aucune icône correspondante',
+      fromLibrary: (name) => `De la bibliothèque : ${name}`,
     },
     status: {
       intro: "Les modifications s'appliquent immédiatement. La page d'accueil actualise les messages chaque minute.",

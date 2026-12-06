@@ -39,7 +39,7 @@ export function ipInRanges(ranges: string[], ip: string): boolean {
   return ranges.length > 0 && ipAllowed(ranges, ip);
 }
 
-/** Link visibility: in includeRanges (when set) and not in excludeRanges. */
+/** Visibility of a category or link: in includeRanges (when set) and not in excludeRanges. */
 export function visibleFor(item: { includeRanges: string[]; excludeRanges: string[] }, ip: string): boolean {
   return ipAllowed(item.includeRanges, ip) && !ipInRanges(item.excludeRanges, ip);
 }

@@ -10,7 +10,8 @@ Die vollständige Spezifikation steht in [SPEC.md](SPEC.md).
 
 - Suchfeld mit Google, Bing oder DuckDuckGo (pro Person wählbar) und Vorschlägen aus den internen Links. Ist die Suchmaschine nicht erreichbar, sucht das Feld nur in den Links
 - Links nach Kategorien, Favoriten per Stern, eigene Links
-- Links pro IP-Bereich ein- oder ausblenden (z. B. nur im Firmennetz oder nicht für einen Standort)
+- Links und ganze Kategorien pro IP-Bereich ein- oder ausblenden (z. B. nur im Firmennetz oder nicht für einen Standort)
+- Eingebaute Icon-Bibliothek (gut 200 Icons) für Kategorien und Links, daneben Emoji, Bild-URL oder Favicon
 - Statusmeldungen (Störung, Warnung, Wartung, Info, Behoben) mit Zeitsteuerung, automatische Aktualisierung jede Minute
 - Hell- und Dunkelmodus, Deutsch, Französisch, Italienisch, Englisch (Browsersprache oder frei wählbar)
 - Kurzes Onboarding beim ersten Besuch: Sprache, Name (optional, für die Begrüssung), Suchmaschine
@@ -70,6 +71,7 @@ server/src/      Fastify: öffentliche API, Admin-API, IP-Prüfung, Dateispeiche
 server/test/     API-Tests
 web/src/         React-Frontend (Vite)
 web/src/i18n/    Texte in de, fr, it, en
+scripts/         build-icons.mjs: erzeugt die Icon-Bibliothek aus lucide-static
 deploy/linux/    systemd-Units und Update-Skript für Linux ohne Docker
 docs/            Azure, Linux-Server, Updates, Edge-Richtlinien
 .github/         CI, Release nach GHCR, Dependabot
@@ -87,4 +89,4 @@ Alle Einstellungen laufen über Umgebungsvariablen, siehe [.env.example](.env.ex
 
 ## Lizenz
 
-MIT, siehe [LICENSE](LICENSE).
+MIT, siehe [LICENSE](LICENSE). Die Icons der Bibliothek stammen von [Lucide](https://lucide.dev) (ISC), siehe [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

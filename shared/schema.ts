@@ -64,8 +64,12 @@ export type Link = z.infer<typeof linkSchema>;
 export const categorySchema = z.object({
   id,
   title: shortText(80).min(1),
-  icon: shortText(16).default(''),
+  /** Emoji or a library icon ("lib:truck"). */
+  icon: shortText(40).default(''),
   links: z.array(linkSchema).max(100).default([]),
+  /** Same rules as for links: applies to the whole category. */
+  includeRanges: ipRanges,
+  excludeRanges: ipRanges,
 });
 export type Category = z.infer<typeof categorySchema>;
 

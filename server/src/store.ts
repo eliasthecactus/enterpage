@@ -30,25 +30,28 @@ function migrateConfig(config: SiteConfig): SiteConfig {
   };
 }
 
-/** Trims and de-duplicates the link IP ranges and rejects invalid ones with the field path. */
+type RangeFields = { includeRanges: string[]; excludeRanges: string[] };
+
+/** Trims and de-duplicates the IP ranges of categories and links and rejects invalid ones with the field path. */
 function cleanLinkRanges(config: SiteConfig): SiteConfig {
   const issues: ZodError['issues'] = [];
+  const clean = <T extends RangeFields>(item: T, at: (string | number)[]): T => {
+    const one = (field: keyof RangeFields) => {
+      const ranges = [...new Set(item[field].map((r) => r.trim()).filter(Boolean))];
+      ranges.forEach((r, ri) => {
+        try {
+          parseRanges([r]);
+        } catch (err) {
+          issues.push({ code: 'custom', path: [...at, field, ri], message: (err as Error).message, input: r });
+        }
+      });
+      return ranges;
+    };
+    return { ...item, includeRanges: one('includeRanges'), excludeRanges: one('excludeRanges') };
+  };
   const categories = config.categories.map((cat, ci) => ({
-    ...cat,
-    links: cat.links.map((link, li) => {
-      const clean = (field: 'includeRanges' | 'excludeRanges') => {
-        const ranges = [...new Set(link[field].map((r) => r.trim()).filter(Boolean))];
-        ranges.forEach((r, ri) => {
-          try {
-            parseRanges([r]);
-          } catch (err) {
-            issues.push({ code: 'custom', path: ['categories', ci, 'links', li, field, ri], message: (err as Error).message, input: r });
-          }
-        });
-        return ranges;
-      };
-      return { ...link, includeRanges: clean('includeRanges'), excludeRanges: clean('excludeRanges') };
-    }),
+    ...clean(cat, ['categories', ci]),
+    links: cat.links.map((link, li) => clean(link, ['categories', ci, 'links', li])),
   }));
   if (issues.length) throw new ZodError(issues);
   return { ...config, categories };

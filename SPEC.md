@@ -67,8 +67,8 @@ Der Admin kann das Onboarding abschalten (`features.onboarding`, Standard an). D
   - Störungen sind nie wegklickbar. Andere Meldungen können MA ausblenden, wenn der Admin das erlaubt. Ausgeblendete Meldungen merkt sich der Browser.
   - Die Sektion aktualisiert sich alle 60 Sekunden ohne Neuladen.
   - Ohne aktive Meldungen erscheint ein dezenter Hinweis "Alle Systeme in Betrieb" (abschaltbar).
-- **Links:** Kategorien als Karten, Links als Liste oder Kacheln, jeweils mit Icon (Emoji oder Bild-URL, sonst Favicon der Zieldomain bzw. Initialen), Titel und optionaler Beschreibung.
-- **Sichtbarkeit nach IP:** Ein Link kann auf IP-Bereiche beschränkt werden (4.9). Links, die für die eigene IP nicht gelten, liefert der Server gar nicht erst aus. Kategorien, die dadurch leer würden, entfallen ebenfalls.
+- **Links:** Kategorien als Karten, Links als Liste oder Kacheln, jeweils mit Icon (Icon aus der eingebauten Bibliothek, Emoji oder Bild-URL, sonst Favicon der Zieldomain bzw. Initialen), Titel und optionaler Beschreibung. Kategorien haben optional ein Emoji oder ein Bibliotheks-Icon.
+- **Sichtbarkeit nach IP:** Ein Link oder eine ganze Kategorie kann auf IP-Bereiche beschränkt werden (4.9). Links, die für die eigene IP nicht gelten, liefert der Server gar nicht erst aus. Kategorien, die dadurch leer würden, entfallen ebenfalls.
 - **Favoriten:** Links lassen sich mit einem Stern markieren und erscheinen in der Sektion "Favoriten".
 - **Eigene Links:** MA können eigene Links ergänzen (falls vom Admin erlaubt).
 
@@ -133,7 +133,7 @@ Erreichbar unter `/admin`, nur aus erlaubten IP-Bereichen (4.8). Dort meldet sic
 
 1. **Branding:** Titel (optional, z. B. wenn das Logo den Namen schon zeigt), Untertitel, Browser-Tab-Titel, Akzentfarbe, Begrüssung und Uhr erlauben, Logo hell, Logo dunkel (PNG, SVG, JPG, WebP, max. 512 KB), Fusszeile.
 2. **Suche:** Suchfeld an/aus, vorgegebene Suchmaschine bzw. eigene URL-Vorlage mit `{query}`, Platzhalter, neuer Tab, Linkvorschläge an/aus.
-3. **Links:** Kategorien und Links anlegen, bearbeiten, sortieren, löschen, zwischen Kategorien verschieben. Felder: Titel, URL (nur `http`/`https`), Beschreibung, Icon, Stichworte, neuer Tab, "Nur sichtbar für" und "Ausgeblendet für" (IP-Bereiche, 4.9). Links mit Bereichen sind in der Liste mit "IP" markiert.
+3. **Links:** Kategorien und Links anlegen, bearbeiten, sortieren, löschen, zwischen Kategorien verschieben. Felder: Titel, URL (nur `http`/`https`), Beschreibung, Icon, Stichworte, neuer Tab, "Nur sichtbar für" und "Ausgeblendet für" (IP-Bereiche, 4.9). Links und Kategorien mit Bereichen sind in der Liste mit "IP" markiert. Kategorien bearbeitet man über einen eigenen Dialog (Titel, Icon, IP-Bereiche). Für Icons gibt es eine durchsuchbare Bibliothek (gut 200 Icons von Lucide, Suche mit englischen Begriffen), gespeichert als `lib:<name>`. Die Icons sind ins Frontend eingebaut, es gibt keine Anfrage an Dritte.
 4. **Statusmeldungen:** alle Meldungen (aktiv, geplant, beendet), anlegen mit Vorschau, bearbeiten, "Behoben" (zeigt die Meldung 4 Stunden grün), "Beenden", löschen.
 5. **Layout und Funktionen:** Standard-Layout, Layout-Anpassung erlauben, eigene Links erlauben, "Alle Systeme in Betrieb" an/aus, Onboarding an/aus, Easter Eggs an/aus.
 6. **Zugriff:** erlaubte IP-Adressen und Bereiche für den Adminbereich (4.8).
@@ -151,11 +151,12 @@ Gleichzeitige Änderungen werden über eine Revisionsnummer erkannt: wer mit ver
 - Die Client-IP stammt aus der TCP-Verbindung. Hinter einem Reverse Proxy (Azure Container Apps) wird `X-Forwarded-For` nur für die konfigurierte Anzahl Proxies ausgewertet (`TRUST_PROXY`). So können Clients ihre IP nicht über einen eigenen Header fälschen.
 - Ist die Datei mit den Bereichen beschädigt, gilt nur `127.0.0.1` (sicherer Zustand, Notzugang über `ADMIN_ALLOWED_IPS`).
 
-### 4.9 Sichtbarkeit von Links nach IP-Bereich
+### 4.9 Sichtbarkeit von Kategorien und Links nach IP-Bereich
 
-- Jeder Link hat zwei optionale Listen mit IP-Adressen oder CIDR-Bereichen (Format wie 4.8):
-  - **Nur sichtbar für** (`includeRanges`): Ist die Liste gesetzt, sehen den Link nur Clients aus diesen Bereichen.
-  - **Ausgeblendet für** (`excludeRanges`): Clients aus diesen Bereichen sehen den Link nie, auch wenn sie in der ersten Liste liegen.
+- Jede Kategorie und jeder Link hat zwei optionale Listen mit IP-Adressen oder CIDR-Bereichen (Format wie 4.8):
+  - **Nur sichtbar für** (`includeRanges`): Ist die Liste gesetzt, sehen die Kategorie bzw. den Link nur Clients aus diesen Bereichen.
+  - **Ausgeblendet für** (`excludeRanges`): Clients aus diesen Bereichen sehen sie nie, auch wenn sie in der ersten Liste liegen.
+  - Ein Link ist nur sichtbar, wenn seine Kategorie und er selbst sichtbar sind.
   - Beide leer: für alle sichtbar.
 - Gefiltert wird auf dem Server in `/api/public/home` anhand der Client-IP (gleiche Ermittlung wie 4.8, hinter einem Reverse Proxy also `TRUST_PROXY` setzen). Die Bereiche selbst erreichen die Startseite nicht. Die Antwort trägt `Cache-Control: private`.
 - Ungültige Einträge lehnt der Server beim Speichern und beim Import mit HTTP 400 ab.
@@ -239,7 +240,8 @@ SiteConfig {
   revision: number
   branding: { title, subtitle, pageTitle, accentColor, showGreeting, showClock, footerText, hasLogoLight, hasLogoDark }
   search: { enabled, provider: 'google'|'bing'|'duckduckgo'|'custom', urlTemplate, placeholder, openInNewTab, suggestLinks }
-  categories: [{ id, title, icon?, links: [{ id, title, url, description?, icon?, keywords[], openInNewTab, includeRanges[], excludeRanges[] }] }]
+  categories: [{ id, title, icon?, includeRanges[], excludeRanges[], links: [{ id, title, url, description?, icon?, keywords[], openInNewTab, includeRanges[], excludeRanges[] }] }]
+  // icon: Emoji, https-Bild-URL (nur Links) oder "lib:<name>" aus der Icon-Bibliothek
   features: { allowCustomLayout, allowPersonalLinks, showAllClear, onboarding, easterEggs }
   defaultLayout: UserLayout
   updatedAt, updatedBy
@@ -349,7 +351,7 @@ Alternativ per Docker: `docker compose up --build`, danach `http://localhost:808
 
 ## 12. Qualitätssicherung
 
-- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Sichtbarkeit von Links nach IP-Bereich, Aufruf unter anderer Adresse als `PUBLIC_URL`, Zeitsteuerung der Meldungen.
+- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Sichtbarkeit von Kategorien und Links nach IP-Bereich, Aufruf unter anderer Adresse als `PUBLIC_URL`, Zeitsteuerung der Meldungen.
 - CI (`.github/workflows/ci.yml`) bei jedem Push und Pull Request: Typecheck (inkl. Vollständigkeit der Übersetzungen), Tests, Build, `npm audit`, Docker-Build ohne Push.
 
 ### 12.1 Releases und automatische Updates

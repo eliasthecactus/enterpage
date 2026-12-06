@@ -1,6 +1,7 @@
 import type { Category, UserLayout } from '../../../shared/schema';
 import { useT } from '../i18n';
 import { orderedCategories } from '../util';
+import { CategoryIcon } from './LibIcon';
 import { OrderList } from './OrderList';
 import { Segmented } from './Segmented';
 
@@ -130,7 +131,7 @@ export function LayoutEditor({ layout, categories, onChange, lockStatus, hidePer
                   checked={!layout.hiddenCategories.includes(c.id)}
                   onChange={(e) => toggleIn('hiddenCategories', c.id, !e.target.checked)}
                 />
-                {c.icon ? `${c.icon} ` : ''}
+                <CategoryIcon icon={c.icon} size={15} />
                 {c.title}
               </label>
             )}

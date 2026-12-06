@@ -385,11 +385,40 @@ describe('Link-Sichtbarkeit nach IP', () => {
     expect(imp.statusCode).toBe(400);
   });
 
+  it('gilt auch für ganze Kategorien, zusammen mit den Link-Bereichen', async () => {
+    const { a, headers, config } = await setup();
+    const business = config.categories[0];
+    business.icon = 'lib:building-2';
+    business.includeRanges = ['10.0.0.0/8'];
+    business.excludeRanges = ['10.9.0.0/16'];
+    business.links[0].excludeRanges = ['10.1.1.0/24'];
+    const put = await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
+    expect(put.statusCode).toBe(200);
+    expect(put.json().config.categories[0].icon).toBe('lib:building-2');
+
+    const cats = async (ip: string) => (await linkIds(a, ip)).config.categories.map((c: { id: string }) => c.id);
+    expect(await cats('192.168.1.10')).not.toContain('business');
+    expect(await cats('10.9.1.1')).not.toContain('business');
+    const inside = await linkIds(a, '10.2.2.2');
+    expect(inside.ids).toContain('erp');
+    expect(inside.config.categories[0]).toMatchObject({ id: 'business', includeRanges: [], excludeRanges: [] });
+    expect((await linkIds(a, '10.1.1.5')).ids).not.toContain('erp');
+
+    business.includeRanges = ['kein-bereich'];
+    const bad = await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: { ...config, revision: put.json().config.revision } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().issues[0].path).toBe('categories.0.includeRanges.0');
+  });
+
   it('alte Konfigurationen ohne Bereiche bleiben für alle sichtbar', async () => {
     const { a, headers, config } = await setup();
-    for (const c of config.categories) for (const l of c.links) {
-      delete l.includeRanges;
-      delete l.excludeRanges;
+    for (const c of config.categories) {
+      delete c.includeRanges;
+      delete c.excludeRanges;
+      for (const l of c.links) {
+        delete l.includeRanges;
+        delete l.excludeRanges;
+      }
     }
     expect((await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config })).statusCode).toBe(200);
     expect((await linkIds(a, '203.0.113.9')).ids).toHaveLength(8);

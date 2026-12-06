@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LIB_PREFIX, LibIcon, libIconName } from './LibIcon';
 
 interface Props {
   icon?: string;
@@ -7,10 +8,20 @@ interface Props {
   big?: boolean;
 }
 
-/** Emoji, image URL, the target's favicon, or initials as last fallback. */
+/** Library icon, emoji, image URL, the target's favicon, or initials as last fallback. */
 export function LinkIcon({ icon, url, title, big }: Props) {
   const [failed, setFailed] = useState(false);
   const cls = `link-icon${big ? ' big' : ''}`;
+  const lib = libIconName(icon);
+  if (lib) {
+    return (
+      <span className={`${cls} lib`} aria-hidden>
+        <LibIcon name={lib} size={big ? 24 : 18} />
+      </span>
+    );
+  }
+  // Unknown library name (e.g. from a newer version): fall back to the favicon.
+  if (icon?.startsWith(LIB_PREFIX)) icon = '';
   const initials = title
     .split(/\s+/)
     .map((w) => w[0])
