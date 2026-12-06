@@ -17,6 +17,68 @@ export interface SearchLink {
   openInNewTab?: boolean;
 }
 
+/** How long a probe may take before the search engine counts as unreachable. */
+const PROBE_TIMEOUT_MS = 4000;
+/** Probe again at most this often when the window gets focus. */
+const PROBE_INTERVAL_MS = 60_000;
+
+/**
+ * Checks in the background whether the search engine answers, by loading its favicon.
+ * An image request is allowed by the CSP (img-src https:), so no extra rule is needed.
+ * null = not known yet (counts as reachable).
+ */
+function useReachable(urlTemplate: string): boolean | null {
+  const [reachable, setReachable] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let origin: string;
+    try {
+      origin = new URL(urlTemplate.replace('{query}', 'x')).origin;
+    } catch {
+      setReachable(false);
+      return;
+    }
+    let cancelled = false;
+    let last = 0;
+    let img: HTMLImageElement | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      if (img) img.onload = img.onerror = null;
+      img = null;
+      if (!cancelled) setReachable(ok);
+    };
+    const probe = () => {
+      if (img) return;
+      last = Date.now();
+      if (!navigator.onLine) return done(false);
+      img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
+      timer = setTimeout(() => done(false), PROBE_TIMEOUT_MS);
+      img.src = `${origin}/favicon.ico?_=${last}`;
+    };
+    const onFocus = () => Date.now() - last > PROBE_INTERVAL_MS && probe();
+
+    probe();
+    window.addEventListener('online', probe);
+    window.addEventListener('offline', probe);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (img) img.onload = img.onerror = null;
+      window.removeEventListener('online', probe);
+      window.removeEventListener('offline', probe);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [urlTemplate]);
+
+  return reachable;
+}
+
 const norm = (s: string) =>
   s
     .toLowerCase()
@@ -29,6 +91,8 @@ export function Search({ search, links, eggs = false }: { search: SiteConfig['se
   const [sel, setSel] = useState(-1);
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Without a reachable search engine the box only searches the links.
+  const linksOnly = useReachable(search.urlTemplate) === false;
 
   // The Konami code ends with "b a", which lands in the focused search box: take it out again.
   useEffect(() => {
@@ -37,7 +101,7 @@ export function Search({ search, links, eggs = false }: { search: SiteConfig['se
   }, [eggs]);
 
   const matches = useMemo(() => {
-    if (!search.suggestLinks) return [];
+    if (!search.suggestLinks && !linksOnly) return [];
     const terms = norm(q).split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
     return links
@@ -52,7 +116,7 @@ export function Search({ search, links, eggs = false }: { search: SiteConfig['se
       .sort((a, b) => a.score - b.score || a.l.title.localeCompare(b.l.title))
       .slice(0, 6)
       .map((x) => x.l);
-  }, [q, links, search.suggestLinks]);
+  }, [q, links, search.suggestLinks, linksOnly]);
 
   const submit = () => {
     if (sel >= 0 && matches[sel]) {
@@ -68,9 +132,14 @@ export function Search({ search, links, eggs = false }: { search: SiteConfig['se
       setQ('');
       return;
     }
+    if (linksOnly) {
+      if (matches[0]) openUrl(matches[0].url, !!matches[0].openInNewTab);
+      return;
+    }
     openUrl(search.urlTemplate.replace('{query}', encodeURIComponent(term)), search.openInNewTab);
   };
 
+  const noMatch = linksOnly && open && q.trim() !== '' && matches.length === 0;
   const showList = open && matches.length > 0;
 
   return (
@@ -92,7 +161,7 @@ export function Search({ search, links, eggs = false }: { search: SiteConfig['se
           autoFocus
           autoComplete="off"
           spellCheck={false}
-          placeholder={search.placeholder || t.search.placeholder}
+          placeholder={linksOnly ? t.search.placeholderLinksOnly : search.placeholder || t.search.placeholder}
           value={q}
           role="combobox"
           aria-expanded={showList}
@@ -118,8 +187,15 @@ export function Search({ search, links, eggs = false }: { search: SiteConfig['se
             }
           }}
         />
-        <span className="search-hint">{sel >= 0 ? t.search.hintLink : t.search.hintWeb}</span>
+        <span className="search-hint" title={linksOnly ? t.search.unreachable : undefined}>
+          {sel >= 0 || (linksOnly && matches.length > 0) ? t.search.hintLink : linksOnly ? t.search.hintLinksOnly : t.search.hintWeb}
+        </span>
       </form>
+      {noMatch && (
+        <ul className="suggest" role="status">
+          <li className="suggest-empty">{t.search.noLinks}</li>
+        </ul>
+      )}
       {showList && (
         <ul className="suggest" id="suggest" role="listbox" aria-label={t.search.suggestions}>
           {matches.map((l, i) => (

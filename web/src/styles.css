@@ -606,6 +606,11 @@ textarea {
   color: var(--text-faint);
 }
 
+.suggest li.suggest-empty {
+  cursor: default;
+  color: var(--text-muted);
+}
+
 /* ---------- status ---------- */
 .status-list {
   display: grid;

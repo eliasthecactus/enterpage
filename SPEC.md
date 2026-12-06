@@ -59,6 +59,7 @@ Der Admin kann das Onboarding abschalten (`features.onboarding`, Standard an). D
   - Grosses Suchfeld, beim Laden fokussiert.
   - Enter sucht mit der gewählten Suchmaschine. Die Suche läuft direkt im Browser, der Server sieht die Suchbegriffe nicht.
   - Während der Eingabe erscheinen passende interne Links (Titel, Beschreibung, Stichworte) als Vorschläge. Pfeiltasten wählen aus, Enter öffnet den Link.
+  - Ist die Suchmaschine nicht erreichbar, durchsucht das Feld nur die Links: Platzhalter "Links durchsuchen", Enter öffnet den ersten Treffer, ohne Treffer erscheint "Keine passenden Links". Geprüft wird im Browser über das Favicon der Suchmaschine (`/favicon.ico`, Zeitlimit 4 Sekunden), beim Laden, bei Netzwechsel und beim Zurückkehren ins Fenster (höchstens einmal pro Minute). Bei einer eigenen URL-Vorlage muss der Suchserver deshalb ein `/favicon.ico` liefern.
 - **Statussektion:**
   - Zeigt aktive Meldungen, sortiert nach Schweregrad (Störung > Warnung > Wartung > Info > Behoben), danach angeheftet, danach nach Datum.
   - Schweregrade: `outage` (Störung, rot), `warning` (gelb), `maintenance` (blau), `info` (neutral), `resolved` (grün).
@@ -67,6 +68,7 @@ Der Admin kann das Onboarding abschalten (`features.onboarding`, Standard an). D
   - Die Sektion aktualisiert sich alle 60 Sekunden ohne Neuladen.
   - Ohne aktive Meldungen erscheint ein dezenter Hinweis "Alle Systeme in Betrieb" (abschaltbar).
 - **Links:** Kategorien als Karten, Links als Liste oder Kacheln, jeweils mit Icon (Emoji oder Bild-URL, sonst Favicon der Zieldomain bzw. Initialen), Titel und optionaler Beschreibung.
+- **Sichtbarkeit nach IP:** Ein Link kann auf IP-Bereiche beschränkt werden (4.9). Links, die für die eigene IP nicht gelten, liefert der Server gar nicht erst aus. Kategorien, die dadurch leer würden, entfallen ebenfalls.
 - **Favoriten:** Links lassen sich mit einem Stern markieren und erscheinen in der Sektion "Favoriten".
 - **Eigene Links:** MA können eigene Links ergänzen (falls vom Admin erlaubt).
 
@@ -131,11 +133,11 @@ Erreichbar unter `/admin`, nur aus erlaubten IP-Bereichen (4.8). Dort meldet sic
 
 1. **Branding:** Titel (optional, z. B. wenn das Logo den Namen schon zeigt), Untertitel, Browser-Tab-Titel, Akzentfarbe, Begrüssung und Uhr erlauben, Logo hell, Logo dunkel (PNG, SVG, JPG, WebP, max. 512 KB), Fusszeile.
 2. **Suche:** Suchfeld an/aus, vorgegebene Suchmaschine bzw. eigene URL-Vorlage mit `{query}`, Platzhalter, neuer Tab, Linkvorschläge an/aus.
-3. **Links:** Kategorien und Links anlegen, bearbeiten, sortieren, löschen, zwischen Kategorien verschieben. Felder: Titel, URL (nur `http`/`https`), Beschreibung, Icon, Stichworte, neuer Tab.
+3. **Links:** Kategorien und Links anlegen, bearbeiten, sortieren, löschen, zwischen Kategorien verschieben. Felder: Titel, URL (nur `http`/`https`), Beschreibung, Icon, Stichworte, neuer Tab, "Nur sichtbar für" und "Ausgeblendet für" (IP-Bereiche, 4.9). Links mit Bereichen sind in der Liste mit "IP" markiert.
 4. **Statusmeldungen:** alle Meldungen (aktiv, geplant, beendet), anlegen mit Vorschau, bearbeiten, "Behoben" (zeigt die Meldung 4 Stunden grün), "Beenden", löschen.
 5. **Layout und Funktionen:** Standard-Layout, Layout-Anpassung erlauben, eigene Links erlauben, "Alle Systeme in Betrieb" an/aus, Onboarding an/aus, Easter Eggs an/aus.
 6. **Zugriff:** erlaubte IP-Adressen und Bereiche für den Adminbereich (4.8).
-7. **Import und Export:** Konfiguration und Meldungen als JSON (Backup, Übertrag von Test nach Produktion). Logos und IP-Bereiche sind nicht enthalten.
+7. **Import und Export:** Konfiguration und Meldungen als JSON (Backup, Übertrag von Test nach Produktion). Logos und die IP-Bereiche des Adminbereichs sind nicht enthalten, die IP-Bereiche der Links schon.
 
 Gleichzeitige Änderungen werden über eine Revisionsnummer erkannt: wer mit veralteter Revision speichert, erhält HTTP 409 und muss neu laden.
 
@@ -148,6 +150,16 @@ Gleichzeitige Änderungen werden über eine Revisionsnummer erkannt: wer mit ver
 - `ADMIN_ALLOWED_IPS` in der ENV hat Vorrang. Ist die Variable gesetzt, ist die Liste im Adminbereich nur lesbar. Das ist auch der Notzugang, falls sich jemand ausgesperrt hat.
 - Die Client-IP stammt aus der TCP-Verbindung. Hinter einem Reverse Proxy (Azure Container Apps) wird `X-Forwarded-For` nur für die konfigurierte Anzahl Proxies ausgewertet (`TRUST_PROXY`). So können Clients ihre IP nicht über einen eigenen Header fälschen.
 - Ist die Datei mit den Bereichen beschädigt, gilt nur `127.0.0.1` (sicherer Zustand, Notzugang über `ADMIN_ALLOWED_IPS`).
+
+### 4.9 Sichtbarkeit von Links nach IP-Bereich
+
+- Jeder Link hat zwei optionale Listen mit IP-Adressen oder CIDR-Bereichen (Format wie 4.8):
+  - **Nur sichtbar für** (`includeRanges`): Ist die Liste gesetzt, sehen den Link nur Clients aus diesen Bereichen.
+  - **Ausgeblendet für** (`excludeRanges`): Clients aus diesen Bereichen sehen den Link nie, auch wenn sie in der ersten Liste liegen.
+  - Beide leer: für alle sichtbar.
+- Gefiltert wird auf dem Server in `/api/public/home` anhand der Client-IP (gleiche Ermittlung wie 4.8, hinter einem Reverse Proxy also `TRUST_PROXY` setzen). Die Bereiche selbst erreichen die Startseite nicht. Die Antwort trägt `Cache-Control: private`.
+- Ungültige Einträge lehnt der Server beim Speichern und beim Import mit HTTP 400 ab.
+- Das ist eine Frage der Übersicht, keine Zugriffskontrolle: Wer die URL kennt, kann sie trotzdem öffnen. Der Offline-Stand im Browser zeigt die Links des Netzes, in dem die Seite zuletzt geladen wurde.
 
 ## 5. Nicht-funktionale Anforderungen
 
@@ -167,8 +179,8 @@ Angriffsfläche bewusst klein:
 - **Öffentlich (ohne Anmeldung, nur lesend):** `/`, `/api/public/home`, `/api/public/status`, `/api/public/assets/:name`, `/healthz`. Diese Endpunkte liefern keine Admin-Namen und keine geplanten oder beendeten Meldungen.
 - **Admin:** alles unter `/api/admin`, zuerst IP-Prüfung, dann Session-Prüfung. Ohne gesetztes Admin-Konto gibt es diese Endpunkte gar nicht.
 - **Admin-Anmeldung:** Vergleich in konstanter Zeit, Rate-Limit 10 Versuche pro 15 Minuten und IP, Passwort mind. 12 Zeichen, Fehlversuche werden mit IP geloggt.
-- **Session:** verschlüsseltes Cookie `enterpage_admin`, nur für den Pfad `/api/admin`, `HttpOnly`, `SameSite=Strict`, `Secure` bei HTTPS, Standard 8 Stunden. Kein serverseitiger Session-Store.
-- **CSRF:** Schreibende Requests prüfen zusätzlich `Origin` bzw. `Sec-Fetch-Site` gegen die eigene Origin.
+- **Session:** verschlüsseltes Cookie `enterpage_admin`, nur für den Pfad `/api/admin`, `HttpOnly`, `SameSite=Strict`, `Secure` immer bei einer `https`-`PUBLIC_URL` (Adminbereich dann nur über HTTPS), sonst sobald der Request selbst über HTTPS kommt. Standard 8 Stunden. Kein serverseitiger Session-Store.
+- **CSRF:** Schreibende Requests prüfen zusätzlich `Origin` bzw. `Sec-Fetch-Site`. Erlaubt sind die Origin aus `PUBLIC_URL` und die Adresse, unter der die Seite aufgerufen wurde (`Host`-Header). So funktioniert die Seite auch über IP-Adresse oder einen zweiten DNS-Namen.
 - **Header:** Helmet mit Content-Security-Policy (keine Inline-Skripte, keine fremden Skripte), `frame-ancestors 'none'`, `Referrer-Policy: strict-origin-when-cross-origin`, HSTS bei HTTPS.
 - **Eingaben:** Validierung mit Zod. URLs nur `http:`/`https:`. Meldungstexte als reiner Text, URLs werden verlinkt. Sicherungen der MA werden im Browser gegen das Schema geprüft.
 - **Logos:** Typprüfung über Magic Bytes, SVGs mit restriktiver CSP ausgeliefert.
@@ -227,7 +239,7 @@ SiteConfig {
   revision: number
   branding: { title, subtitle, pageTitle, accentColor, showGreeting, showClock, footerText, hasLogoLight, hasLogoDark }
   search: { enabled, provider: 'google'|'bing'|'duckduckgo'|'custom', urlTemplate, placeholder, openInNewTab, suggestLinks }
-  categories: [{ id, title, icon?, links: [{ id, title, url, description?, icon?, keywords[], openInNewTab }] }]
+  categories: [{ id, title, icon?, links: [{ id, title, url, description?, icon?, keywords[], openInNewTab, includeRanges[], excludeRanges[] }] }]
   features: { allowCustomLayout, allowPersonalLinks, showAllClear, onboarding, easterEggs }
   defaultLayout: UserLayout
   updatedAt, updatedBy
@@ -279,7 +291,7 @@ UserBackup { app: 'enterpage', kind: 'user-settings', version: 1, exportedAt, pr
 | Variable | Pflicht | Standard | Beschreibung |
 | --- | --- | --- | --- |
 | `PORT` | nein | `8080` | HTTP-Port |
-| `PUBLIC_URL` | ja (Prod) | `http://localhost:8080` | öffentliche Basis-URL, für die Origin-Prüfung |
+| `PUBLIC_URL` | ja (Prod) | `http://localhost:8080` | Haupt-Adresse. Die Seite funktioniert auch unter anderen Adressen. Mit `https` sendet der Server HSTS und das Admin-Cookie nur über HTTPS |
 | `ADMIN_USERNAME` | für Admin | | Benutzername des Admins |
 | `ADMIN_PASSWORD` | für Admin | | mind. 12 Zeichen |
 | `SESSION_SECRET` | für Admin | | mind. 32 Zeichen, verschlüsselt das Admin-Cookie |
@@ -337,7 +349,7 @@ Alternativ per Docker: `docker compose up --build`, danach `http://localhost:808
 
 ## 12. Qualitätssicherung
 
-- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Zeitsteuerung der Meldungen.
+- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Sichtbarkeit von Links nach IP-Bereich, Aufruf unter anderer Adresse als `PUBLIC_URL`, Zeitsteuerung der Meldungen.
 - CI (`.github/workflows/ci.yml`) bei jedem Push und Pull Request: Typecheck (inkl. Vollständigkeit der Übersetzungen), Tests, Build, `npm audit`, Docker-Build ohne Push.
 
 ### 12.1 Releases und automatische Updates

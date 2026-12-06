@@ -8,8 +8,9 @@ Die vollständige Spezifikation steht in [SPEC.md](SPEC.md).
 
 ## Funktionen
 
-- Suchfeld mit Google, Bing oder DuckDuckGo (pro Person wählbar) und Vorschlägen aus den internen Links
+- Suchfeld mit Google, Bing oder DuckDuckGo (pro Person wählbar) und Vorschlägen aus den internen Links. Ist die Suchmaschine nicht erreichbar, sucht das Feld nur in den Links
 - Links nach Kategorien, Favoriten per Stern, eigene Links
+- Links pro IP-Bereich ein- oder ausblenden (z. B. nur im Firmennetz oder nicht für einen Standort)
 - Statusmeldungen (Störung, Warnung, Wartung, Info, Behoben) mit Zeitsteuerung, automatische Aktualisierung jede Minute
 - Hell- und Dunkelmodus, Deutsch, Französisch, Italienisch, Englisch (Browsersprache oder frei wählbar)
 - Kurzes Onboarding beim ersten Besuch: Sprache, Name (optional, für die Begrüssung), Suchmaschine

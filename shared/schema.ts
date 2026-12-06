@@ -16,6 +16,8 @@ export const httpUrl = z
 
 const id = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
 const shortText = (max: number) => z.string().trim().max(max);
+/** IPs or CIDR ranges ("10.0.0.0/8", "2001:db8::/32"). The server checks the syntax when saving. */
+const ipRanges = z.array(z.string().trim().min(1).max(64)).max(50).default([]);
 
 export const SECTION_IDS = ['status', 'search', 'favorites', 'links', 'personal'] as const;
 export const sectionId = z.enum(SECTION_IDS);
@@ -52,6 +54,10 @@ export const linkSchema = z.object({
   icon: shortText(500).default(''),
   keywords: z.array(shortText(40)).max(20).default([]),
   openInNewTab: z.boolean().default(false),
+  /** Not empty: only clients from these ranges see the link. */
+  includeRanges: ipRanges,
+  /** Clients from these ranges never see the link, even when they are in includeRanges. */
+  excludeRanges: ipRanges,
 });
 export type Link = z.infer<typeof linkSchema>;
 

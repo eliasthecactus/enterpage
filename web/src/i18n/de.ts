@@ -154,6 +154,10 @@ export const de = {
     hintLink: 'Enter öffnet Link',
     hintWeb: 'Enter sucht im Web',
     suggestions: 'Passende Links',
+    placeholderLinksOnly: 'Links durchsuchen',
+    hintLinksOnly: 'Nur Links',
+    unreachable: 'Die Suchmaschine ist nicht erreichbar. Gesucht wird nur in den Links.',
+    noLinks: 'Keine passenden Links',
   },
   status: {
     severity: {
@@ -255,6 +259,14 @@ export const de = {
       keywordsPlaceholder: 'z. B. ferien, spesen',
       newTab: 'In neuem Tab öffnen',
       invalidUrl: 'Bitte eine gültige http- oder https-Adresse eingeben.',
+      includeRanges: 'Nur sichtbar für IP-Bereiche',
+      includeHint: 'Leer: für alle sichtbar. Sonst nur aus diesen Bereichen.',
+      excludeRanges: 'Ausgeblendet für IP-Bereiche',
+      excludeHint: 'Aus diesen Bereichen nie sichtbar, auch wenn oben enthalten.',
+      invalidRanges: (list: string[]) => `Ungültige IP-Bereiche: ${list.join(', ')}. Beispiel: 10.0.0.0/8 oder 192.168.1.5`,
+      rangesBadge: 'IP',
+      rangesBadgeTitle: (include: string[], exclude: string[]) =>
+        [include.length ? `Nur: ${include.join(', ')}` : '', exclude.length ? `Ohne: ${exclude.join(', ')}` : ''].filter(Boolean).join(' · '),
     },
     status: {
       intro: 'Änderungen wirken sofort. Die Startseite holt Meldungen jede Minute neu.',

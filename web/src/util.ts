@@ -77,3 +77,17 @@ export function greeting(t: Messages, now = new Date()) {
   if (h < 22) return t.greeting.evening;
   return t.greeting.night;
 }
+
+/** Splits a textarea into ranges (newline, comma, semicolon or space). */
+export const splitRanges = (text: string) =>
+  [...new Set(text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean))];
+
+/** Quick syntax check for "10.0.0.0/8" or "2001:db8::/32". The server checks again on save. */
+export function looksLikeRange(entry: string): boolean {
+  const [addr, prefix, extra] = entry.split('/');
+  if (extra !== undefined || (prefix !== undefined && !/^\d{1,3}$/.test(prefix))) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) {
+    return addr.split('.').every((o) => Number(o) <= 255) && (prefix === undefined || Number(prefix) <= 32);
+  }
+  return /^[0-9a-f:.]+$/i.test(addr) && addr.includes(':') && (prefix === undefined || Number(prefix) <= 128);
+}

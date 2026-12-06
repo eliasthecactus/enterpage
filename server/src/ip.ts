@@ -33,3 +33,13 @@ export function ipAllowed(ranges: string[], ip: string): boolean {
   if (!version) return false;
   return parseRanges(ranges).check(addr, version === 4 ? 'ipv4' : 'ipv6');
 }
+
+/** True when the IP lies in one of the ranges. Empty list = false. */
+export function ipInRanges(ranges: string[], ip: string): boolean {
+  return ranges.length > 0 && ipAllowed(ranges, ip);
+}
+
+/** Link visibility: in includeRanges (when set) and not in excludeRanges. */
+export function visibleFor(item: { includeRanges: string[]; excludeRanges: string[] }, ip: string): boolean {
+  return ipAllowed(item.includeRanges, ip) && !ipInRanges(item.excludeRanges, ip);
+}

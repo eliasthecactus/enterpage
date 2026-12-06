@@ -19,7 +19,7 @@ import { StatusCard } from '../components/StatusList';
 import { errorText, useT, type Messages } from '../i18n';
 import { navigate } from '../router';
 import { applyAccent } from '../theme';
-import { formatDateTime, fromLocalInput, moveItem, slugId, toLocalInput } from '../util';
+import { formatDateTime, fromLocalInput, looksLikeRange, moveItem, slugId, splitRanges, toLocalInput } from '../util';
 
 type Tab = 'branding' | 'search' | 'links' | 'status' | 'defaults' | 'access' | 'backup';
 
@@ -539,7 +539,14 @@ function LinksTab({ config, update }: TabProps) {
               <li key={l.id}>
                 <LinkIcon icon={l.icon} url={l.url} title={l.title} />
                 <div className="grow">
-                  <div className="link-title">{l.title}</div>
+                  <div className="link-title">
+                    {l.title}
+                    {(l.includeRanges.length > 0 || l.excludeRanges.length > 0) && (
+                      <span className="badge" style={{ marginLeft: 8 }} title={tl.rangesBadgeTitle(l.includeRanges, l.excludeRanges)}>
+                        {tl.rangesBadge}
+                      </span>
+                    )}
+                  </div>
                   <div className="url">{l.url}</div>
                 </div>
                 <div className="row-actions">
@@ -591,9 +598,11 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
   const tl = t.admin.links;
   const [catId, setCatId] = useState(props.catId);
   const [l, setL] = useState<Link>(
-    props.link ?? { id: '', title: '', url: 'https://', description: '', icon: '', keywords: [], openInNewTab: false },
+    props.link ?? { id: '', title: '', url: 'https://', description: '', icon: '', keywords: [], openInNewTab: false, includeRanges: [], excludeRanges: [] },
   );
   const [keywords, setKeywords] = useState(l.keywords.join(', '));
+  const [include, setInclude] = useState(l.includeRanges.join('\n'));
+  const [exclude, setExclude] = useState(l.excludeRanges.join('\n'));
   const [err, setErr] = useState('');
 
   const submit = (e: React.FormEvent) => {
@@ -605,12 +614,21 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
       setErr(tl.invalidUrl);
       return;
     }
+    const includeRanges = splitRanges(include);
+    const excludeRanges = splitRanges(exclude);
+    const bad = [...includeRanges, ...excludeRanges].filter((r) => !looksLikeRange(r));
+    if (bad.length) {
+      setErr(tl.invalidRanges(bad));
+      return;
+    }
     props.onSave(catId, {
       ...l,
       id: l.id || slugId(l.title),
       title: l.title.trim(),
       url: l.url.trim(),
       keywords: keywords.split(',').map((k) => k.trim()).filter(Boolean).slice(0, 20),
+      includeRanges: includeRanges.slice(0, 50),
+      excludeRanges: excludeRanges.slice(0, 50),
     });
   };
 
@@ -660,6 +678,18 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
         <label className="check">
           <input type="checkbox" checked={l.openInNewTab} onChange={(e) => setL({ ...l, openInNewTab: e.target.checked })} /> {tl.newTab}
         </label>
+        <div className="form-grid">
+          <label className="field">
+            <span>{tl.includeRanges}</span>
+            <textarea className="textarea mono" rows={3} value={include} spellCheck={false} placeholder={'10.20.0.0/16'} onChange={(e) => setInclude(e.target.value)} />
+            <small>{tl.includeHint}</small>
+          </label>
+          <label className="field">
+            <span>{tl.excludeRanges}</span>
+            <textarea className="textarea mono" rows={3} value={exclude} spellCheck={false} placeholder={'10.20.5.0/24'} onChange={(e) => setExclude(e.target.value)} />
+            <small>{tl.excludeHint}</small>
+          </label>
+        </div>
         {err && <div className="error-box">{err}</div>}
       </form>
     </Modal>

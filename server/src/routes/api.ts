@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { activeStatus, type HomeData, type PublicConfig, type PublicStatus, type SiteConfig, type StatusMessage } from '../../../shared/schema.js';
+import { visibleFor } from '../ip.js';
 import type { Store } from '../store.js';
 import type { Storage } from '../storage/types.js';
 
@@ -17,9 +18,21 @@ function appVersion(): string {
   }
 }
 
-/** Leaves out who changed what: the start page is public. */
-function publicConfig({ updatedAt: _a, updatedBy: _b, ...config }: SiteConfig): PublicConfig {
-  return config;
+/**
+ * Leaves out who changed what: the start page is public.
+ * Links limited to other IP ranges are removed, along with categories that are empty only because of that.
+ * The ranges themselves stay on the server.
+ */
+function publicConfig({ updatedAt: _a, updatedBy: _b, ...config }: SiteConfig, ip: string): PublicConfig {
+  const categories = config.categories
+    .map((cat) => ({
+      ...cat,
+      links: cat.links
+        .filter((link) => visibleFor(link, ip))
+        .map((link) => ({ ...link, includeRanges: [], excludeRanges: [] })),
+    }))
+    .filter((cat, i) => cat.links.length > 0 || config.categories[i].links.length === 0);
+  return { ...config, categories };
 }
 
 function publicStatus(list: StatusMessage[]): PublicStatus[] {
@@ -42,10 +55,11 @@ export async function apiRoutes(app: FastifyInstance, opts: { store: Store; stor
     }
   });
 
-  app.get('/api/public/home', async (_req, reply): Promise<HomeData> => {
+  app.get('/api/public/home', async (req, reply): Promise<HomeData> => {
     const [config, status] = await Promise.all([store.getConfig(), store.listStatus()]);
-    reply.header('Cache-Control', 'no-cache');
-    return { config: publicConfig(config), status: publicStatus(status) };
+    // The answer depends on the client IP, so shared caches must not keep it.
+    reply.header('Cache-Control', 'private, no-cache');
+    return { config: publicConfig(config, req.ip), status: publicStatus(status) };
   });
 
   app.get('/api/public/status', async (_req, reply) => {

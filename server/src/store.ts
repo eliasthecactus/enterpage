@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ZodError } from 'zod';
 import {
   adminAccessSchema,
   siteConfigSchema,
@@ -27,6 +28,30 @@ function migrateConfig(config: SiteConfig): SiteConfig {
     branding: { ...branding, pageTitle: branding.pageTitle === 'Startseite' ? '' : branding.pageTitle },
     search: { ...search, placeholder: search.placeholder === 'Im Web suchen oder Link finden' ? '' : search.placeholder },
   };
+}
+
+/** Trims and de-duplicates the link IP ranges and rejects invalid ones with the field path. */
+function cleanLinkRanges(config: SiteConfig): SiteConfig {
+  const issues: ZodError['issues'] = [];
+  const categories = config.categories.map((cat, ci) => ({
+    ...cat,
+    links: cat.links.map((link, li) => {
+      const clean = (field: 'includeRanges' | 'excludeRanges') => {
+        const ranges = [...new Set(link[field].map((r) => r.trim()).filter(Boolean))];
+        ranges.forEach((r, ri) => {
+          try {
+            parseRanges([r]);
+          } catch (err) {
+            issues.push({ code: 'custom', path: ['categories', ci, 'links', li, field, ri], message: (err as Error).message, input: r });
+          }
+        });
+        return ranges;
+      };
+      return { ...link, includeRanges: clean('includeRanges'), excludeRanges: clean('excludeRanges') };
+    }),
+  }));
+  if (issues.length) throw new ZodError(issues);
+  return { ...config, categories };
 }
 
 export class RevisionConflict extends Error {
@@ -121,7 +146,7 @@ export class Store {
 
   /** Saves the whole config. `input.revision` must equal the stored revision. */
   async saveConfig(input: unknown, by: string, opts: { ignoreRevision?: boolean } = {}): Promise<SiteConfig> {
-    const parsed = siteConfigSchema.parse(input);
+    const parsed = cleanLinkRanges(siteConfigSchema.parse(input));
     this.configCache = undefined;
     const current = await this.loadConfig();
     if (!opts.ignoreRevision && parsed.revision !== current.value.revision) {

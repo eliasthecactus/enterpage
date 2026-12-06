@@ -153,6 +153,10 @@ export const en: Messages = {
     hintLink: 'Enter opens link',
     hintWeb: 'Enter searches the web',
     suggestions: 'Matching links',
+    placeholderLinksOnly: 'Search links',
+    hintLinksOnly: 'Links only',
+    unreachable: 'The search engine cannot be reached. Only the links are searched.',
+    noLinks: 'No matching links',
   },
   status: {
     severity: {
@@ -254,6 +258,14 @@ export const en: Messages = {
       keywordsPlaceholder: 'e.g. holidays, expenses',
       newTab: 'Open in a new tab',
       invalidUrl: 'Please enter a valid http or https address.',
+      includeRanges: 'Only visible to IP ranges',
+      includeHint: 'Empty: visible to everyone. Otherwise only from these ranges.',
+      excludeRanges: 'Hidden from IP ranges',
+      excludeHint: 'Never visible from these ranges, even if listed above.',
+      invalidRanges: (list) => `Invalid IP ranges: ${list.join(', ')}. Example: 10.0.0.0/8 or 192.168.1.5`,
+      rangesBadge: 'IP',
+      rangesBadgeTitle: (include, exclude) =>
+        [include.length ? `Only: ${include.join(', ')}` : '', exclude.length ? `Except: ${exclude.join(', ')}` : ''].filter(Boolean).join(' · '),
     },
     status: {
       intro: 'Changes take effect immediately. The start page refreshes messages every minute.',

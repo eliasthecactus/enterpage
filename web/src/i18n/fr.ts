@@ -153,6 +153,10 @@ export const fr: Messages = {
     hintLink: 'Entrée ouvre le lien',
     hintWeb: 'Entrée lance la recherche',
     suggestions: 'Liens correspondants',
+    placeholderLinksOnly: 'Rechercher dans les liens',
+    hintLinksOnly: 'Liens uniquement',
+    unreachable: 'Le moteur de recherche est injoignable. La recherche porte uniquement sur les liens.',
+    noLinks: 'Aucun lien correspondant',
   },
   status: {
     severity: {
@@ -255,6 +259,14 @@ export const fr: Messages = {
       keywordsPlaceholder: 'p. ex. vacances, frais',
       newTab: 'Ouvrir dans un nouvel onglet',
       invalidUrl: 'Veuillez saisir une adresse http ou https valide.',
+      includeRanges: 'Visible uniquement pour les plages IP',
+      includeHint: 'Vide : visible pour tous. Sinon uniquement depuis ces plages.',
+      excludeRanges: 'Masqué pour les plages IP',
+      excludeHint: 'Jamais visible depuis ces plages, même si elles figurent ci-dessus.',
+      invalidRanges: (list) => `Plages IP invalides : ${list.join(', ')}. Exemple : 10.0.0.0/8 ou 192.168.1.5`,
+      rangesBadge: 'IP',
+      rangesBadgeTitle: (include, exclude) =>
+        [include.length ? `Uniquement : ${include.join(', ')}` : '', exclude.length ? `Sauf : ${exclude.join(', ')}` : ''].filter(Boolean).join(' · '),
     },
     status: {
       intro: "Les modifications s'appliquent immédiatement. La page d'accueil actualise les messages chaque minute.",

@@ -131,7 +131,7 @@ az containerapp hostname add -g $RG -n $APP --hostname $HOST
 az containerapp hostname bind -g $RG -n $APP --hostname $HOST --environment $ENV --validation-method CNAME
 ```
 
-`PUBLIC_URL` muss der Adresse entsprechen, unter der die Seite aufgerufen wird (Origin-Prüfung für den Adminbereich).
+`PUBLIC_URL` ist die Haupt-Adresse der Seite. Andere Adressen (z. B. der Standard-Hostname der Container App) funktionieren ebenfalls. Bei einer `https`-Adresse ist die Anmeldung im Adminbereich nur über HTTPS möglich.
 
 ## 9. Update ausrollen
 

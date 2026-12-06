@@ -15,6 +15,16 @@ import { apiRoutes } from './routes/api.js';
 import { NotFound, RevisionConflict, Store } from './store.js';
 import { ConflictError, type Storage } from './storage/types.js';
 
+/** True when the Origin header names the host the request was sent to. */
+function sameHost(origin: string, host: string | undefined): boolean {
+  if (!host) return false;
+  try {
+    return new URL(origin).host === new URL(`http://${host}`).host;
+  } catch {
+    return false;
+  }
+}
+
 /** Everything that belongs to the admin area: the page and its API. */
 const isAdminPath = (url: string) => url === '/admin' || url.startsWith('/admin/') || url.startsWith('/api/admin');
 
@@ -45,7 +55,9 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
         frameAncestors: ["'none'"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
-        upgradeInsecureRequests: https ? [] : null,
+        // Off: the page may also be opened over plain http (e.g. http://<ip>:8080), where
+        // upgrading would break every asset. All own assets are relative anyway.
+        upgradeInsecureRequests: null,
       },
     },
     hsts: https ? undefined : false,
@@ -67,12 +79,14 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
   });
 
   // CSRF: state-changing requests from a browser must come from our own origin.
+  // "Own" is PUBLIC_URL or the address the page was opened under (Host header), so the page
+  // also works via IP or a second DNS name. A foreign site can't set the victim's Host header.
   app.addHook('onRequest', async (req, reply) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
     const origin = req.headers.origin;
     const site = req.headers['sec-fetch-site'];
     if (site === 'same-origin' || site === 'none') return;
-    if (origin && origin !== publicOrigin) {
+    if (origin && origin !== publicOrigin && !sameHost(origin, req.host)) {
       req.log.warn({ origin }, 'Request mit fremder Origin abgelehnt');
       return reply.code(403).send({ error: 'Ungültige Herkunft der Anfrage' });
     }
@@ -108,7 +122,9 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
       cookie: {
         path: '/api/admin',
         httpOnly: true,
-        secure: https,
+        // https PUBLIC_URL: always Secure, so the admin login needs https.
+        // http PUBLIC_URL: Secure whenever the request itself came over https.
+        secure: https ? true : 'auto',
         sameSite: 'strict',
         maxAge: Math.round(env.SESSION_MAX_AGE_HOURS * 3600),
       },

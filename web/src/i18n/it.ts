@@ -153,6 +153,10 @@ export const it: Messages = {
     hintLink: 'Invio apre il link',
     hintWeb: 'Invio cerca nel web',
     suggestions: 'Link corrispondenti',
+    placeholderLinksOnly: 'Cerca nei link',
+    hintLinksOnly: 'Solo link',
+    unreachable: 'Il motore di ricerca non è raggiungibile. La ricerca avviene solo nei link.',
+    noLinks: 'Nessun link corrispondente',
   },
   status: {
     severity: {
@@ -254,6 +258,14 @@ export const it: Messages = {
       keywordsPlaceholder: 'p. es. vacanze, spese',
       newTab: 'Apri in una nuova scheda',
       invalidUrl: 'Inserire un indirizzo http o https valido.',
+      includeRanges: 'Visibile solo per gli intervalli IP',
+      includeHint: 'Vuoto: visibile a tutti. Altrimenti solo da questi intervalli.',
+      excludeRanges: 'Nascosto per gli intervalli IP',
+      excludeHint: 'Mai visibile da questi intervalli, anche se indicati sopra.',
+      invalidRanges: (list) => `Intervalli IP non validi: ${list.join(', ')}. Esempio: 10.0.0.0/8 o 192.168.1.5`,
+      rangesBadge: 'IP',
+      rangesBadgeTitle: (include, exclude) =>
+        [include.length ? `Solo: ${include.join(', ')}` : '', exclude.length ? `Tranne: ${exclude.join(', ')}` : ''].filter(Boolean).join(' · '),
     },
     status: {
       intro: 'Le modifiche hanno effetto subito. La pagina iniziale aggiorna i messaggi ogni minuto.',

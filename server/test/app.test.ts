@@ -135,6 +135,38 @@ describe('admin', () => {
     expect(res.statusCode).toBe(403);
   });
 
+  it('funktioniert auch unter anderer Adresse als PUBLIC_URL', async () => {
+    const a = await makeApp({ PUBLIC_URL: 'https://start.example.ch' });
+    // Login via IP over http: Origin matches the Host header, so no CSRF block.
+    const res = await a.inject({
+      method: 'POST',
+      url: '/api/admin/login',
+      payload: ADMIN,
+      headers: { host: '192.168.1.50:8080', origin: 'http://192.168.1.50:8080' },
+    });
+    expect(res.statusCode).toBe(200);
+    // A foreign origin stays blocked, even when the Host is ours.
+    const evil = await a.inject({
+      method: 'POST',
+      url: '/api/admin/login',
+      payload: ADMIN,
+      headers: { host: '192.168.1.50:8080', origin: 'http://evil.example' },
+    });
+    expect(evil.statusCode).toBe(403);
+    // No upgrade-insecure-requests, otherwise assets would break over http.
+    const page = await a.inject({ url: '/api/public/home', headers: { host: '192.168.1.50:8080' } });
+    expect(page.headers['content-security-policy']).not.toContain('upgrade-insecure-requests');
+  });
+
+  it('setzt das Admin-Cookie bei http-PUBLIC_URL nur über https als Secure', async () => {
+    const a = await makeApp({ PUBLIC_URL: 'http://localhost:8080' });
+    const plain = await a.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN });
+    expect(plain.cookies.find((c) => c.name === 'enterpage_admin')?.secure).toBeFalsy();
+    const b = await makeApp({ PUBLIC_URL: 'https://start.example.ch' });
+    const tls = await b.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN });
+    expect(tls.cookies.find((c) => c.name === 'enterpage_admin')?.secure).toBe(true);
+  });
+
   it('speichert Konfiguration mit Revisionsprüfung', async () => {
     const headers = await login();
     const { config } = (await app.inject({ url: '/api/admin/config', headers })).json();
@@ -286,6 +318,81 @@ describe('Admin-IP-Bereiche', () => {
     apps.push(noAdmin);
     expect((await noAdmin.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN })).statusCode).toBe(404);
     expect((await noAdmin.inject('/api/public/home')).statusCode).toBe(200);
+  });
+});
+
+describe('Link-Sichtbarkeit nach IP', () => {
+  async function setup() {
+    const a = await makeApp();
+    const res = await a.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN });
+    const headers = { cookie: `enterpage_admin=${encodeURIComponent(res.cookies.find((c) => c.name === 'enterpage_admin')!.value)}` };
+    const { config } = (await a.inject({ url: '/api/admin/config', headers })).json();
+    return { a, headers, config };
+  }
+  const linkIds = async (a: FastifyInstance, ip: string) => {
+    const res = await a.inject({ url: '/api/public/home', remoteAddress: ip });
+    expect(res.headers['cache-control']).toContain('private');
+    const config = res.json().config;
+    return { config, ids: config.categories.flatMap((c: { links: { id: string }[] }) => c.links.map((l) => l.id)) as string[] };
+  };
+
+  it('zeigt Links nur in Include-Bereichen und nie in Exclude-Bereichen', async () => {
+    const { a, headers, config } = await setup();
+    const [erp, dms] = config.categories[0].links;
+    erp.includeRanges = ['10.20.0.0/16', '2001:db8::/32'];
+    dms.excludeRanges = [' 10.20.5.0/24 ', '10.20.5.0/24'];
+    const put = await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
+    expect(put.statusCode).toBe(200);
+    // Saved trimmed and without duplicates.
+    expect(put.json().config.categories[0].links[1].excludeRanges).toEqual(['10.20.5.0/24']);
+
+    const inside = await linkIds(a, '10.20.1.1');
+    expect(inside.ids).toContain('erp');
+    expect(inside.ids).toContain('dms');
+    // The ranges themselves never reach the start page.
+    expect(JSON.stringify(inside.config)).not.toContain('10.20.');
+
+    const excluded = await linkIds(a, '10.20.5.7');
+    expect(excluded.ids).toContain('erp');
+    expect(excluded.ids).not.toContain('dms');
+
+    const outside = await linkIds(a, '192.168.1.10');
+    expect(outside.ids).not.toContain('erp');
+    expect(outside.ids).toContain('dms');
+
+    expect((await linkIds(a, '::ffff:10.20.1.1')).ids).toContain('erp');
+    expect((await linkIds(a, '2001:db8::1')).ids).toContain('erp');
+  });
+
+  it('blendet Kategorien aus, die nur wegen der Bereiche leer sind', async () => {
+    const { a, headers, config } = await setup();
+    for (const l of config.categories[0].links) l.includeRanges = ['10.0.0.0/8'];
+    config.categories.push({ id: 'leer', title: 'Leer', icon: '', links: [] });
+    expect((await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config })).statusCode).toBe(200);
+    const cats = (await linkIds(a, '192.168.1.10')).config.categories.map((c: { id: string }) => c.id);
+    expect(cats).not.toContain('business');
+    expect(cats).toContain('leer');
+    expect((await linkIds(a, '10.1.1.1')).config.categories.map((c: { id: string }) => c.id)).toContain('business');
+  });
+
+  it('lehnt ungültige Bereiche mit Feldpfad ab, auch beim Import', async () => {
+    const { a, headers, config } = await setup();
+    config.categories[1].links[0].excludeRanges = ['10.0.0/8'];
+    const res = await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().issues[0].path).toBe('categories.1.links.0.excludeRanges.0');
+    const imp = await a.inject({ method: 'POST', url: '/api/admin/import', headers, payload: { app: 'enterpage', version: 1, config, status: [] } });
+    expect(imp.statusCode).toBe(400);
+  });
+
+  it('alte Konfigurationen ohne Bereiche bleiben für alle sichtbar', async () => {
+    const { a, headers, config } = await setup();
+    for (const c of config.categories) for (const l of c.links) {
+      delete l.includeRanges;
+      delete l.excludeRanges;
+    }
+    expect((await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config })).statusCode).toBe(200);
+    expect((await linkIds(a, '203.0.113.9')).ids).toHaveLength(8);
   });
 });
 
