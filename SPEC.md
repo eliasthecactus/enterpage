@@ -59,6 +59,7 @@ Der Admin kann das Onboarding abschalten (`features.onboarding`, Standard an). D
   - Grosses Suchfeld, beim Laden fokussiert.
   - Enter sucht mit der gewählten Suchmaschine. Die Suche läuft direkt im Browser, der Server sieht die Suchbegriffe nicht.
   - Während der Eingabe erscheinen passende interne Links (Titel, Beschreibung, Stichworte) als Vorschläge. Pfeiltasten wählen aus, Enter öffnet den Link.
+  - **Startseite als Suchmaschine:** `/?q=<Begriff>` öffnet die Startseite mit dem Begriff im Suchfeld. Heisst ein Link genau so (Gross-/Kleinschreibung und Akzente egal), öffnet er sich direkt. Passt kein Link und ist die Suchmaschine erreichbar, geht die Suche dorthin weiter, sonst zeigt die Seite die passenden Links. Weitergeleitet wird ohne Verlaufseintrag, "Zurück" landet also nicht wieder auf der Suche. Das Onboarding erscheint dabei nicht. Browser finden die Suchmaschine über `/opensearch.xml` (OpenSearch, Adressen aus `PUBLIC_URL`), Vorschläge für die Adressleiste liefert `/api/public/suggest?q=` (Link-Titel, nach IP-Bereich gefiltert). Einrichtung in Edge: [docs/edge-policy.md](docs/edge-policy.md).
   - Ist die Suchmaschine nicht erreichbar, durchsucht das Feld nur die Links: Platzhalter "Links durchsuchen", Enter öffnet den ersten Treffer, ohne Treffer erscheint "Keine passenden Links". Geprüft wird im Browser über das Favicon der Suchmaschine (`/favicon.ico`, Zeitlimit 4 Sekunden), beim Laden, bei Netzwechsel und beim Zurückkehren ins Fenster (höchstens einmal pro Minute). Bei einer eigenen URL-Vorlage muss der Suchserver deshalb ein `/favicon.ico` liefern.
 - **Statussektion:**
   - Zeigt aktive Meldungen, sortiert nach Schweregrad (Störung > Warnung > Wartung > Info > Behoben), danach angeheftet, danach nach Datum.
@@ -177,7 +178,7 @@ Gleichzeitige Änderungen werden über eine Revisionsnummer erkannt: wer mit ver
 
 Angriffsfläche bewusst klein:
 
-- **Öffentlich (ohne Anmeldung, nur lesend):** `/`, `/api/public/home`, `/api/public/status`, `/api/public/assets/:name`, `/healthz`. Diese Endpunkte liefern keine Admin-Namen und keine geplanten oder beendeten Meldungen.
+- **Öffentlich (ohne Anmeldung, nur lesend):** `/`, `/api/public/home`, `/api/public/status`, `/api/public/suggest`, `/api/public/assets/:name`, `/opensearch.xml`, `/healthz`. Diese Endpunkte liefern keine Admin-Namen und keine geplanten oder beendeten Meldungen.
 - **Admin:** alles unter `/api/admin`, zuerst IP-Prüfung, dann Session-Prüfung. Ohne gesetztes Admin-Konto gibt es diese Endpunkte gar nicht.
 - **Admin-Anmeldung:** Vergleich in konstanter Zeit, Rate-Limit 10 Versuche pro 15 Minuten und IP, Passwort mind. 12 Zeichen, Fehlversuche werden mit IP geloggt.
 - **Session:** verschlüsseltes Cookie `enterpage_admin`, nur für den Pfad `/api/admin`, `HttpOnly`, `SameSite=Strict`, `Secure` immer bei einer `https`-`PUBLIC_URL` (Adminbereich dann nur über HTTPS), sonst sobald der Request selbst über HTTPS kommt. Standard 8 Stunden. Kein serverseitiger Session-Store.
@@ -277,6 +278,8 @@ UserBackup { app: 'enterpage', kind: 'user-settings', version: 1, exportedAt, pr
 | GET | `/api/public/home` | öffentlich | Konfiguration und aktive Meldungen |
 | GET | `/api/public/status` | öffentlich | aktive Meldungen (Polling) |
 | GET | `/api/public/assets/:name` | öffentlich | Logo |
+| GET | `/api/public/suggest?q=` | öffentlich | Vorschläge für die Adressleiste (OpenSearch-Format) |
+| GET | `/opensearch.xml` | öffentlich | Startseite als Suchmaschine für Browser |
 | POST | `/api/admin/login` | IP, Rate-Limit | Admin-Anmeldung |
 | POST | `/api/admin/logout` | IP | Abmelden |
 | GET | `/api/admin/me` | IP, Admin | Session prüfen |
@@ -351,7 +354,7 @@ Alternativ per Docker: `docker compose up --build`, danach `http://localhost:808
 
 ## 12. Qualitätssicherung
 
-- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Sichtbarkeit von Kategorien und Links nach IP-Bereich, Aufruf unter anderer Adresse als `PUBLIC_URL`, Zeitsteuerung der Meldungen.
+- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Sichtbarkeit von Kategorien und Links nach IP-Bereich, Aufruf unter anderer Adresse als `PUBLIC_URL`, OpenSearch und Vorschläge, Zeitsteuerung der Meldungen.
 - CI (`.github/workflows/ci.yml`) bei jedem Push und Pull Request: Typecheck (inkl. Vollständigkeit der Übersetzungen), Tests, Build, `npm audit`, Docker-Build ohne Push.
 
 ### 12.1 Releases und automatische Updates

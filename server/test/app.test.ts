@@ -8,6 +8,7 @@ import { loadEnv } from '../src/env.js';
 import { ipAllowed } from '../src/ip.js';
 import { FileStorage } from '../src/storage/file.js';
 import { activeStatus, type StatusMessage } from '../../shared/schema.js';
+import { exactLink, matchLinks } from '../../shared/search.js';
 
 const ADMIN = { username: 'admin', password: 'admin-password-123' };
 const SECRET = 'x'.repeat(40);
@@ -445,6 +446,46 @@ describe('Link-Sichtbarkeit nach IP', () => {
     }
     expect((await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config })).statusCode).toBe(200);
     expect((await linkIds(a, '203.0.113.9')).ids).toHaveLength(8);
+  });
+});
+
+describe('Startseite als Suchmaschine', () => {
+  it('liefert eine OpenSearch-Beschreibung mit PUBLIC_URL', async () => {
+    const a = await makeApp({ PUBLIC_URL: 'https://start.example.ch' });
+    const res = await a.inject({ url: '/opensearch.xml', headers: { host: 'app:8080' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('application/opensearchdescription+xml');
+    expect(res.body).toContain('template="https://start.example.ch/?q={searchTerms}"');
+    expect(res.body).toContain('template="https://start.example.ch/api/public/suggest?q={searchTerms}"');
+    expect(res.body).not.toContain('app:8080');
+  });
+
+  it('schlägt Links für die Adressleiste vor, gefiltert nach IP', async () => {
+    const a = await makeApp();
+    const login = await a.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN });
+    const headers = { cookie: `enterpage_admin=${encodeURIComponent(login.cookies.find((c) => c.name === 'enterpage_admin')!.value)}` };
+    const { config } = (await a.inject({ url: '/api/admin/config', headers })).json();
+    config.categories[2].links[1].includeRanges = ['10.0.0.0/8']; // HR-Portal
+    expect((await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config })).statusCode).toBe(200);
+
+    const res = await a.inject({ url: '/api/public/suggest?q=spesen', remoteAddress: '10.1.1.1' });
+    expect(res.headers['content-type']).toContain('application/x-suggestions+json');
+    expect(res.json()).toEqual(['spesen', ['HR-Portal'], ['Ferien, Spesen, Lohnabrechnung'], ['https://hr.example.ch']]);
+    expect((await a.inject({ url: '/api/public/suggest?q=spesen', remoteAddress: '192.168.1.1' })).json()[1]).toEqual([]);
+    expect((await a.inject('/api/public/suggest')).json()).toEqual(['', [], [], []]);
+  });
+
+  it('findet Links und erkennt genaue Titel', () => {
+    const links = [
+      { title: 'ERP', description: 'Aufträge', category: 'Business', keywords: ['sap'] },
+      { title: 'ERP Test', description: '', category: 'Business' },
+      { title: 'Ferien', description: '', category: 'HR' },
+    ];
+    expect(matchLinks(links, 'erp').map((l) => l.title)).toEqual(['ERP', 'ERP Test']);
+    expect(matchLinks(links, 'sap').map((l) => l.title)).toEqual(['ERP']);
+    expect(matchLinks(links, 'férien').map((l) => l.title)).toEqual(['Ferien']);
+    expect(exactLink(links, ' erp ')?.title).toBe('ERP');
+    expect(exactLink(links, 'er')).toBeNull();
   });
 });
 

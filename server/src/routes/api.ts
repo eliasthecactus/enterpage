@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { activeStatus, type HomeData, type PublicConfig, type PublicStatus, type SiteConfig, type StatusMessage } from '../../../shared/schema.js';
+import { matchLinks } from '../../../shared/search.js';
+import type { Env } from '../env.js';
 import { visibleFor } from '../ip.js';
 import type { Store } from '../store.js';
 import type { Storage } from '../storage/types.js';
@@ -39,9 +41,12 @@ function publicStatus(list: StatusMessage[]): PublicStatus[] {
   return activeStatus(list).map(({ createdBy: _c, updatedBy: _u, ...m }) => m);
 }
 
+const xml = (s: string) =>
+  s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]!);
+
 /** Public, read-only endpoints for the start page. No cookies, no login. */
-export async function apiRoutes(app: FastifyInstance, opts: { store: Store; storage: Storage }) {
-  const { store, storage } = opts;
+export async function apiRoutes(app: FastifyInstance, opts: { env: Env; store: Store; storage: Storage }) {
+  const { env, store, storage } = opts;
   const version = appVersion();
 
   // The version lets the updater confirm that the new release is the one actually running.
@@ -60,6 +65,38 @@ export async function apiRoutes(app: FastifyInstance, opts: { store: Store; stor
     // The answer depends on the client IP, so shared caches must not keep it.
     reply.header('Cache-Control', 'private, no-cache');
     return { config: publicConfig(config, req.ip), status: publicStatus(status) };
+  });
+
+  // Lets browsers add the start page as a search engine (OpenSearch, used by Edge, Chrome, Firefox).
+  // Always the main address: the Host header behind a proxy may be an internal name like "app:8080".
+  app.get('/opensearch.xml', async (_req, reply) => {
+    const base = env.PUBLIC_URL;
+    const { branding } = await store.getConfig();
+    const name = (branding.pageTitle || branding.title || 'enterpage').slice(0, 16);
+    const body = `<?xml version="1.0" encoding="UTF-8"?>
+<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/" xmlns:moz="http://www.mozilla.org/2006/browser/search/">
+  <ShortName>${xml(name)}</ShortName>
+  <Description>${xml(branding.title || name)}</Description>
+  <InputEncoding>UTF-8</InputEncoding>
+  <Image width="16" height="16" type="image/svg+xml">${xml(base)}/favicon.svg</Image>
+  <Url type="text/html" method="get" template="${xml(base)}/?q={searchTerms}"/>
+  <Url type="application/x-suggestions+json" method="get" template="${xml(base)}/api/public/suggest?q={searchTerms}"/>
+  <moz:SearchForm>${xml(base)}/</moz:SearchForm>
+</OpenSearchDescription>
+`;
+    return reply.header('Cache-Control', 'no-cache').type('application/opensearchdescription+xml; charset=utf-8').send(body);
+  });
+
+  // Suggestions for the browser's address bar: matching link titles for this client's IP.
+  // Picking one searches for the title, and the start page then opens that link directly.
+  app.get('/api/public/suggest', async (req, reply) => {
+    const raw = (req.query as { q?: unknown }).q;
+    const q = typeof raw === 'string' ? raw.slice(0, 200) : '';
+    const config = publicConfig(await store.getConfig(), req.ip);
+    const links = config.categories.flatMap((c) => c.links.map((l) => ({ ...l, category: c.title })));
+    const hits = matchLinks(links, q, 8);
+    reply.header('Cache-Control', 'private, no-cache').type('application/x-suggestions+json; charset=utf-8');
+    return [q, hits.map((l) => l.title), hits.map((l) => l.description), hits.map((l) => l.url)];
   });
 
   app.get('/api/public/status', async (_req, reply) => {

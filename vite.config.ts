@@ -18,6 +18,7 @@ export default defineConfig({
     proxy: {
       '/api': api,
       '/healthz': api,
+      '/opensearch.xml': api,
     },
   },
 });

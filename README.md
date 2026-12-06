@@ -9,6 +9,7 @@ Die vollständige Spezifikation steht in [SPEC.md](SPEC.md).
 ## Funktionen
 
 - Suchfeld mit Google, Bing oder DuckDuckGo (pro Person wählbar) und Vorschlägen aus den internen Links. Ist die Suchmaschine nicht erreichbar, sucht das Feld nur in den Links
+- Die Startseite selbst als Suchmaschine im Browser (OpenSearch, Edge-Richtlinie): `/?q=erp` öffnet den passenden Link direkt, Vorschläge in der Adressleiste
 - Links nach Kategorien, Favoriten per Stern, eigene Links
 - Links und ganze Kategorien pro IP-Bereich ein- oder ausblenden (z. B. nur im Firmennetz oder nicht für einen Standort)
 - Eingebaute Icon-Bibliothek (gut 200 Icons) für Kategorien und Links, daneben Emoji, Bild-URL oder Favicon

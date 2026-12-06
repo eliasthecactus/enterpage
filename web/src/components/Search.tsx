@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SiteConfig } from '../../../shared/schema';
+import { exactLink, matchLinks } from '../../../shared/search';
 import { fireEgg, onEgg, searchEgg } from '../eggs';
 import { useT } from '../i18n';
 import { openUrl } from '../util';
@@ -79,20 +80,32 @@ function useReachable(urlTemplate: string): boolean | null {
   return reachable;
 }
 
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '');
+/** Leaves the page without a history entry, so "back" doesn't land on /?q= and run the search again. */
+const go = (url: string) => window.location.replace(url);
 
-export function Search({ search, links, eggs = false }: { search: SiteConfig['search']; links: SearchLink[]; eggs?: boolean }) {
+export function Search({
+  search,
+  links,
+  eggs = false,
+  initialQuery = '',
+}: {
+  search: SiteConfig['search'];
+  links: SearchLink[];
+  eggs?: boolean;
+  /** From /?q=…, e.g. when the page is the browser's search engine. */
+  initialQuery?: string;
+}) {
   const t = useT();
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initialQuery);
   const [sel, setSel] = useState(-1);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialQuery !== '');
+  // Came from /?q=: always search the links, even when the admin turned link suggestions off.
+  const fromUrl = initialQuery !== '';
+  const urlHandled = useRef(!fromUrl);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Without a reachable search engine the box only searches the links.
-  const linksOnly = useReachable(search.urlTemplate) === false;
+  const reachable = useReachable(search.urlTemplate);
+  // Without a reachable (or enabled) search engine the box only searches the links.
+  const linksOnly = !search.enabled || reachable === false;
 
   // The Konami code ends with "b a", which lands in the focused search box: take it out again.
   useEffect(() => {
@@ -100,23 +113,24 @@ export function Search({ search, links, eggs = false }: { search: SiteConfig['se
     return onEgg((name) => name === 'konami' && setQ((v) => (v.toLowerCase().endsWith('ba') ? v.slice(0, -2) : v)));
   }, [eggs]);
 
-  const matches = useMemo(() => {
-    if (!search.suggestLinks && !linksOnly) return [];
-    const terms = norm(q).split(/\s+/).filter(Boolean);
-    if (terms.length === 0) return [];
-    return links
-      .map((l) => {
-        const title = norm(l.title);
-        const hay = norm([l.title, l.description, l.category, ...(l.keywords ?? [])].join(' '));
-        if (!terms.every((t) => hay.includes(t))) return null;
-        const score = title.startsWith(terms[0]) ? 0 : title.includes(terms[0]) ? 1 : 2;
-        return { l, score };
-      })
-      .filter((x): x is { l: SearchLink; score: number } => x !== null)
-      .sort((a, b) => a.score - b.score || a.l.title.localeCompare(b.l.title))
-      .slice(0, 6)
-      .map((x) => x.l);
-  }, [q, links, search.suggestLinks, linksOnly]);
+  const matches = useMemo(
+    () => (search.suggestLinks || linksOnly || fromUrl ? matchLinks(links, q) : []),
+    [q, links, search.suggestLinks, linksOnly, fromUrl],
+  );
+
+  // /?q=…: a link with exactly this title opens right away. Without any matching link the query goes to the
+  // web search, once it is known to be reachable. Otherwise the page shows the matching links.
+  useEffect(() => {
+    if (urlHandled.current) return;
+    const exact = exactLink(links, q);
+    if (exact) return go(exact.url);
+    if (matches.length === 0 && search.enabled && reachable === null) return; // wait for the probe
+    if (matches.length === 0 && !linksOnly) return go(search.urlTemplate.replace('{query}', encodeURIComponent(q.trim())));
+    urlHandled.current = true;
+    // Enter then opens the best link instead of searching the web for what was just searched.
+    if (matches.length > 0) setSel(0);
+    window.history.replaceState(null, '', window.location.pathname);
+  }, [links, q, matches.length, search.enabled, search.urlTemplate, reachable, linksOnly]);
 
   const submit = () => {
     if (sel >= 0 && matches[sel]) {

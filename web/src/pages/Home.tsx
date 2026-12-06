@@ -60,6 +60,8 @@ export function Home() {
   const [storedPrefs, setStoredPrefs] = useState<UserPrefs | null>(loadPrefs);
   const [storageOk, setStorageOk] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // /?q=…: the page is used as the browser's search engine (e.g. in networks without internet).
+  const [urlQuery] = useState(() => new URLSearchParams(window.location.search).get('q')?.trim().slice(0, 200) ?? '');
 
   /** Loads config and status. Any failure (network, 5xx) counts as "server not reachable". */
   const loadHome = useCallback(async () => {
@@ -143,7 +145,8 @@ export function Home() {
   if (loadFailed && !data) return <div className="center-screen">{t.home.loadFailed}</div>;
   if (!data || !config || !layout) return <div className="center-screen" aria-busy="true" />;
 
-  if (!storedPrefs && config.features.onboarding) {
+  // A search from the address bar should not end in the welcome screen.
+  if (!storedPrefs && config.features.onboarding && !urlQuery) {
     return <Onboarding config={config} isDark={isDark} onDone={updatePrefs} />;
   }
   const prefs = shownPrefs;
@@ -198,7 +201,9 @@ export function Home() {
           </section>
         );
       case 'search':
-        return config.search.enabled ? <Search key={id} search={search} links={searchLinks} eggs={eggs} /> : null;
+        return config.search.enabled || urlQuery ? (
+          <Search key={id} search={search} links={searchLinks} eggs={eggs} initialQuery={urlQuery} />
+        ) : null;
       case 'favorites':
         if (favorites.length === 0) return null;
         return (
@@ -243,7 +248,9 @@ export function Home() {
     }
   };
 
-  const sectionsToShow = layout.sections.filter((s) => s.visible || (s.id === 'status' && hasOutage));
+  const sectionsToShow = layout.sections.filter(
+    (s) => s.visible || (s.id === 'status' && hasOutage) || (s.id === 'search' && urlQuery !== ''),
+  );
 
   return (
     <div className={`shell density-${layout.density}`}>

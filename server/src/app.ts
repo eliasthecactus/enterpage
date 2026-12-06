@@ -125,7 +125,7 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
     return reply.code(500).send({ error: 'Interner Fehler' });
   });
 
-  await app.register(apiRoutes, { store, storage });
+  await app.register(apiRoutes, { env, store, storage });
 
   if (env.admin) {
     // The session cookie exists only for the admin. The start page sets no cookies.
