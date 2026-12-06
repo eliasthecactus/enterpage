@@ -85,6 +85,7 @@ Alle Einstellungen laufen über Umgebungsvariablen, siehe [.env.example](.env.ex
 
 - Azure Container Apps: [docs/azure-deployment.md](docs/azure-deployment.md)
 - Linux-Server ohne Docker (systemd, Reverse Proxy): [docs/linux-server.md](docs/linux-server.md)
+- Docker hinter nginx, Caddy oder Traefik: [docs/docker-reverse-proxy.md](docs/docker-reverse-proxy.md)
 - Edge-Startseite per Intune oder GPO: [docs/edge-policy.md](docs/edge-policy.md)
 
 ## Lizenz

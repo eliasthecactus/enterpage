@@ -332,6 +332,9 @@ export const fr: Messages = {
       ranges: 'Adresses et plages IP autorisées',
       rangesHint: 'Une adresse ou une plage par ligne, p. ex. 10.0.0.0/8, 192.168.1.20 ou 2001:db8::/32. Vide : accessible depuis partout.',
       yourIp: (ip) => `Votre adresse IP actuelle : ${ip}`,
+      serverSees: (ip) => `Le serveur vous voit comme ${ip}. Les plages IP sont comparées à cette adresse.`,
+      proxyWarning: (proxy, forwarded) =>
+        `L’application fonctionne derrière un proxy mais l’ignore (TRUST_PROXY=0). Elle voit donc chaque visiteur comme ${proxy} au lieu de son adresse réelle (${forwarded}), et les plages IP des catégories, liens et de l’administration ne s’appliquent pas. Définir TRUST_PROXY=1 dans la configuration du serveur et redémarrer.`,
       addMine: 'Ajouter mon adresse IP',
       managedByEnv: 'Les plages sont définies par ADMIN_ALLOWED_IPS dans la configuration du serveur et ne peuvent pas être modifiées ici.',
       lockout: "Votre adresse IP actuelle n'est pas dans les plages. Avec cette liste, vous vous bloqueriez l'accès.",

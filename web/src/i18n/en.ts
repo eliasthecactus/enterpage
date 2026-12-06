@@ -331,6 +331,9 @@ export const en: Messages = {
       ranges: 'Allowed IP addresses and ranges',
       rangesHint: 'One address or range per line, e.g. 10.0.0.0/8, 192.168.1.20 or 2001:db8::/32. Empty: reachable from everywhere.',
       yourIp: (ip) => `Your current IP address: ${ip}`,
+      serverSees: (ip) => `The server sees you as ${ip}. IP ranges are compared with this address.`,
+      proxyWarning: (proxy, forwarded) =>
+        `The app runs behind a proxy but ignores it (TRUST_PROXY=0). It therefore sees every visitor as ${proxy} instead of their real address (${forwarded}), and IP ranges for categories, links and the administration don't match. Set TRUST_PROXY=1 in the server configuration and restart.`,
       addMine: 'Add my IP address',
       managedByEnv: 'The ranges are set via ADMIN_ALLOWED_IPS in the server configuration and cannot be changed here.',
       lockout: 'Your current IP address is not in these ranges. Saving this list would lock you out.',

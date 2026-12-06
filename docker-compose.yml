@@ -6,6 +6,8 @@ services:
       - "8080:8080"
     environment:
       PUBLIC_URL: http://localhost:8080
+      # Hinter nginx, Caddy oder Traefik: "1", siehe docs/docker-reverse-proxy.md
+      TRUST_PROXY: "0"
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-lokal-123}
       SESSION_SECRET: ${SESSION_SECRET:-lokaler-test-schluessel-nicht-produktiv-verwenden}

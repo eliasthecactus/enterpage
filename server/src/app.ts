@@ -67,6 +67,20 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
 
   await app.register(rateLimit, { global: false });
 
+  // Behind a reverse proxy without TRUST_PROXY every visitor has the proxy's IP, so IP ranges never match.
+  // Say so once in the log, it's the most common setup mistake.
+  if (env.TRUST_PROXY === 0) {
+    let warned = false;
+    app.addHook('onRequest', async (req) => {
+      if (warned || !req.headers['x-forwarded-for']) return;
+      warned = true;
+      req.log.warn(
+        { proxyIp: req.ip, forwardedFor: req.headers['x-forwarded-for'] },
+        'X-Forwarded-For erhalten, aber TRUST_PROXY=0: Alle Anfragen erscheinen mit der IP des Proxys. Hinter einem Reverse Proxy TRUST_PROXY=1 setzen.',
+      );
+    });
+  }
+
   // Admin area: only from allowed networks. Others get a plain 404, as if it did not exist.
   app.addHook('onRequest', async (req, reply) => {
     const url = req.url.split('?')[0];

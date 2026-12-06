@@ -351,6 +351,14 @@ textarea {
   font-size: 14px;
 }
 
+.warn-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sev-warning-bg);
+  color: var(--sev-warning);
+  font-size: 14px;
+}
+
 .ok-box {
   padding: 10px 12px;
   border-radius: var(--radius-sm);

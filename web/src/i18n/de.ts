@@ -332,6 +332,9 @@ export const de = {
       ranges: 'Erlaubte IP-Adressen und Bereiche',
       rangesHint: 'Eine Adresse oder ein Bereich pro Zeile, z. B. 10.0.0.0/8, 192.168.1.20 oder 2001:db8::/32. Leer: von überall erreichbar.',
       yourIp: (ip: string) => `Deine aktuelle IP-Adresse: ${ip}`,
+      serverSees: (ip: string) => `Der Server sieht dich als ${ip}. Mit dieser Adresse werden die IP-Bereiche verglichen.`,
+      proxyWarning: (proxy: string, forwarded: string) =>
+        `Die App läuft hinter einem Proxy, wertet ihn aber nicht aus (TRUST_PROXY=0). Darum sieht sie alle Besucher als ${proxy} statt mit ihrer echten Adresse (${forwarded}), und IP-Bereiche für Kategorien, Links und den Adminbereich greifen nicht. In der Server-Konfiguration TRUST_PROXY=1 setzen und neu starten.`,
       addMine: 'Meine IP-Adresse hinzufügen',
       managedByEnv: 'Die Bereiche sind über ADMIN_ALLOWED_IPS in der Server-Konfiguration festgelegt und können hier nicht geändert werden.',
       lockout: 'Deine aktuelle IP-Adresse liegt nicht in den Bereichen. Mit dieser Liste würdest du dich aussperren.',

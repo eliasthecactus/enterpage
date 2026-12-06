@@ -410,6 +410,29 @@ describe('Link-Sichtbarkeit nach IP', () => {
     expect(bad.json().issues[0].path).toBe('categories.0.includeRanges.0');
   });
 
+  it('hinter einem Proxy: filtert mit TRUST_PROXY nach der echten IP, sonst Warnung im Adminbereich', async () => {
+    const proxy = { remoteAddress: '172.18.0.2', headers: { 'x-forwarded-for': '192.168.50.23' } };
+    for (const trust of ['0', '1']) {
+      const a = await makeApp({ TRUST_PROXY: trust });
+      const login = await a.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN, ...proxy });
+      const cookie = `enterpage_admin=${encodeURIComponent(login.cookies.find((c) => c.name === 'enterpage_admin')!.value)}`;
+      const headers = { ...proxy.headers, cookie };
+      const { config } = (await a.inject({ url: '/api/admin/config', headers, remoteAddress: proxy.remoteAddress })).json();
+      config.categories[0].includeRanges = ['192.168.50.0/24'];
+      await a.inject({ method: 'PUT', url: '/api/admin/config', headers, remoteAddress: proxy.remoteAddress, payload: config });
+
+      const home = (await a.inject({ url: '/api/public/home', ...proxy })).json();
+      const access = (await a.inject({ url: '/api/admin/access', headers, remoteAddress: proxy.remoteAddress })).json();
+      if (trust === '1') {
+        expect(home.config.categories.map((c: { id: string }) => c.id)).toContain('business');
+        expect(access).toMatchObject({ clientIp: '192.168.50.23', ignoredForwardedFor: null });
+      } else {
+        expect(home.config.categories.map((c: { id: string }) => c.id)).not.toContain('business');
+        expect(access).toMatchObject({ clientIp: '172.18.0.2', ignoredForwardedFor: '192.168.50.23' });
+      }
+    }
+  });
+
   it('alte Konfigurationen ohne Bereiche bleiben für alle sichtbar', async () => {
     const { a, headers, config } = await setup();
     for (const c of config.categories) {

@@ -331,6 +331,9 @@ export const it: Messages = {
       ranges: 'Indirizzi e intervalli IP consentiti',
       rangesHint: 'Un indirizzo o un intervallo per riga, p. es. 10.0.0.0/8, 192.168.1.20 o 2001:db8::/32. Vuoto: raggiungibile ovunque.',
       yourIp: (ip) => `Il tuo indirizzo IP attuale: ${ip}`,
+      serverSees: (ip) => `Il server ti vede come ${ip}. Gli intervalli IP vengono confrontati con questo indirizzo.`,
+      proxyWarning: (proxy, forwarded) =>
+        `L’app funziona dietro un proxy ma lo ignora (TRUST_PROXY=0). Vede quindi ogni visitatore come ${proxy} invece del suo indirizzo reale (${forwarded}), e gli intervalli IP di categorie, link e amministrazione non funzionano. Impostare TRUST_PROXY=1 nella configurazione del server e riavviare.`,
       addMine: 'Aggiungi il mio indirizzo IP',
       managedByEnv: 'Gli intervalli sono definiti tramite ADMIN_ALLOWED_IPS nella configurazione del server e non possono essere modificati qui.',
       lockout: 'Il tuo indirizzo IP attuale non rientra negli intervalli. Con questo elenco ti chiuderesti fuori.',

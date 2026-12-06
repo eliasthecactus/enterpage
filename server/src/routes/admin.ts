@@ -74,12 +74,19 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
 
   app.addHook('preHandler', requireAdmin);
 
+  /** X-Forwarded-For that the app ignores because TRUST_PROXY is 0. */
+  const ignoredForwardedFor = (req: FastifyRequest) => {
+    const xff = req.headers['x-forwarded-for'];
+    return env.TRUST_PROXY === 0 && xff ? String(xff).slice(0, 200) : null;
+  };
+
   app.get('/api/admin/access', async (req): Promise<AdminAccessInfo> => {
     const managedByEnv = env.envAllowedRanges !== null;
     return {
       allowedRanges: env.envAllowedRanges ?? (await store.getAccess()).allowedRanges,
       managedByEnv,
       clientIp: req.ip,
+      ignoredForwardedFor: ignoredForwardedFor(req),
     };
   });
 
@@ -100,7 +107,7 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
     }
     const saved = await store.saveAccess({ allowedRanges: ranges });
     req.log.info({ by: by(req), ranges }, 'Admin-IP-Bereiche geändert');
-    return { ...saved, managedByEnv: false, clientIp: req.ip } satisfies AdminAccessInfo;
+    return { ...saved, managedByEnv: false, clientIp: req.ip, ignoredForwardedFor: ignoredForwardedFor(req) } satisfies AdminAccessInfo;
   });
 
   app.addContentTypeParser(IMAGE_TYPES, { parseAs: 'buffer', bodyLimit: MAX_LOGO_BYTES }, (_req, body, done) =>

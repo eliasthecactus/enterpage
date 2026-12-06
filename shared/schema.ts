@@ -219,6 +219,11 @@ export interface AdminAccessInfo extends AdminAccess {
   /** True when ADMIN_ALLOWED_IPS is set; the list then can't be changed in the UI. */
   managedByEnv: boolean;
   clientIp: string;
+  /**
+   * Set when the request came with X-Forwarded-For but TRUST_PROXY is 0: the app then sees
+   * the proxy's address for every visitor, so IP ranges can't match.
+   */
+  ignoredForwardedFor: string | null;
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { outage: 0, warning: 1, maintenance: 2, info: 3, resolved: 4 };

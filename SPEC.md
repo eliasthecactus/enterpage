@@ -299,7 +299,7 @@ UserBackup { app: 'enterpage', kind: 'user-settings', version: 1, exportedAt, pr
 | `SESSION_SECRET` | für Admin | | mind. 32 Zeichen, verschlüsselt das Admin-Cookie |
 | `SESSION_MAX_AGE_HOURS` | nein | `8` | Dauer der Admin-Session |
 | `ADMIN_ALLOWED_IPS` | nein | | kommagetrennte IPs/CIDRs, hat Vorrang vor der Liste im Adminbereich |
-| `TRUST_PROXY` | nein | `0` | Anzahl vertrauenswürdiger Proxies für `X-Forwarded-For`, in Azure Container Apps `1` |
+| `TRUST_PROXY` | nein | `0` | Anzahl vertrauenswürdiger Proxies für `X-Forwarded-For`. Hinter nginx, Caddy, Traefik oder Azure Container Apps `1`. Kommt `X-Forwarded-For` an, obwohl der Wert `0` ist, warnen Log und Adminbereich |
 | `DATA_DIR` | nein | `./data` | Datenordner |
 | `CACHE_TTL_SECONDS` | nein | `10` | Cache für Konfiguration, Meldungen, IP-Bereiche |
 | `LOG_LEVEL` | nein | `info` | |

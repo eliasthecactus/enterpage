@@ -510,6 +510,7 @@ function LinksTab({ config, update }: TabProps) {
           {tl.intro} {t.admin.contentNote}
         </p>
       </header>
+      <ClientIpNote />
 
       {cats.map((c, ci) => (
         <div className="admin-cat" key={c.id}>
@@ -608,6 +609,22 @@ function LinksTab({ config, update }: TabProps) {
         />
       )}
     </section>
+  );
+}
+
+/** Which address the server sees for this browser, plus a warning when a proxy is ignored. */
+function ClientIpNote() {
+  const ta = useT().admin.access;
+  const [info, setInfo] = useState<AdminAccessInfo | null>(null);
+  useEffect(() => {
+    api.get<AdminAccessInfo>('/api/admin/access').then(setInfo, () => setInfo(null));
+  }, []);
+  if (!info) return null;
+  return (
+    <>
+      <small className="muted">{ta.serverSees(info.clientIp)}</small>
+      {info.ignoredForwardedFor && <div className="warn-box">{ta.proxyWarning(info.clientIp, info.ignoredForwardedFor)}</div>}
+    </>
   );
 }
 
@@ -1133,6 +1150,7 @@ function AccessTab() {
         <p>{ta.intro}</p>
       </header>
       {info?.managedByEnv && <div className="ok-box">{ta.managedByEnv}</div>}
+      {info?.ignoredForwardedFor && <div className="warn-box">{ta.proxyWarning(info.clientIp, info.ignoredForwardedFor)}</div>}
       <label className="field">
         <span>{ta.ranges}</span>
         <textarea
