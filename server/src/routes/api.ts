@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { activeStatus, type HomeData, type PublicConfig, type PublicStatus, type SiteConfig, type StatusMessage } from '../../../shared/schema.js';
 import { matchLinks } from '../../../shared/search.js';
 import type { Env } from '../env.js';
+import { iconKey, isIconId } from '../icons.js';
 import { visibleFor } from '../ip.js';
 import type { Store } from '../store.js';
 import type { Storage } from '../storage/types.js';
@@ -102,6 +103,19 @@ export async function apiRoutes(app: FastifyInstance, opts: { env: Env; store: S
   app.get('/api/public/status', async (_req, reply) => {
     reply.header('Cache-Control', 'no-cache');
     return { status: publicStatus(await store.listStatus()) };
+  });
+
+  // Own link and category icons. The id is the content hash, so the answer never changes.
+  app.get('/api/public/icons/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isIconId(id)) return reply.code(404).send();
+    const blob = await storage.getBlob(iconKey(id));
+    if (!blob) return reply.code(404).send();
+    return reply
+      .header('Content-Type', blob.contentType)
+      .header('Cache-Control', 'public, max-age=31536000, immutable')
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(blob.data);
   });
 
   app.get('/api/public/assets/:name', async (req, reply) => {

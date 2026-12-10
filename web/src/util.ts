@@ -37,6 +37,28 @@ export function moveItem<T>(list: T[], index: number, delta: number): T[] {
   return next;
 }
 
+/** Moves a link to another position, in the same or another category. */
+export function moveLink(cats: Category[], fromCat: string, linkId: string, toCat: string, toIndex: number): Category[] {
+  const source = cats.find((c) => c.id === fromCat);
+  const link = source?.links.find((l) => l.id === linkId);
+  if (!source || !link || !cats.some((c) => c.id === toCat)) return cats;
+  const from = source.links.indexOf(link);
+  // Within one category the removal shifts everything after it by one.
+  const index = fromCat === toCat && from < toIndex ? toIndex - 1 : toIndex;
+  if (fromCat === toCat && index === from) return cats;
+  return cats.map((c) => {
+    let links = c.links;
+    if (c.id === fromCat) links = links.filter((l) => l.id !== linkId);
+    if (c.id === toCat) {
+      // Another category may already have a link with this id (ids are unique per category only).
+      const clash = c.id !== fromCat && links.some((l) => l.id === linkId);
+      const moved = clash ? { ...link, id: slugId(link.title) } : link;
+      links = [...links.slice(0, index), moved, ...links.slice(index)];
+    }
+    return links === c.links ? c : { ...c, links };
+  });
+}
+
 export function openUrl(url: string, newTab: boolean) {
   if (newTab) window.open(url, '_blank', 'noopener,noreferrer');
   else window.location.href = url;

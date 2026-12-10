@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { IMG_PREFIX, iconImageId, iconImageUrl } from '../iconImage';
 import { ICONS } from '../iconLibrary';
 
 /** Stored icon values that point into the bundled library look like "lib:truck". */
@@ -37,11 +38,13 @@ export function LibIcon({ name, size = 18 }: { name: string; size?: number }) {
   );
 }
 
-/** Category icon: library icon or emoji. */
+/** Category icon: own image, library icon or emoji. */
 export function CategoryIcon({ icon, size = 16 }: { icon: string; size?: number }) {
   if (!icon) return null;
+  const img = iconImageId(icon);
+  if (img) return <img className="cat-img" src={iconImageUrl(img)} alt="" width={size} height={size} loading="lazy" />;
   const name = libIconName(icon);
   if (name) return <LibIcon name={name} size={size} />;
-  if (icon.startsWith(LIB_PREFIX)) return null;
+  if (icon.startsWith(LIB_PREFIX) || icon.startsWith(IMG_PREFIX)) return null;
   return <span aria-hidden>{icon}</span>;
 }

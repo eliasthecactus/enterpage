@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { adminAccessSchema, siteConfigSchema, statusInputSchema, type AdminAccessInfo, type StatusMessage } from '../../../shared/schema.js';
 import { currentAdmin, requireAdmin, verifyAdmin } from '../auth.js';
 import type { Env } from '../env.js';
+import { collectIcons, findFavicon, ICON_MAX_BYTES, iconKey, IconError, isIconId, saveIcon, sniffImage, usedIcons } from '../icons.js';
 import { ipAllowed, parseRanges } from '../ip.js';
 import type { Store } from '../store.js';
 import type { Storage } from '../storage/types.js';
@@ -11,26 +12,16 @@ import { ASSET_NAMES } from './api.js';
 const MAX_LOGO_BYTES = 512 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
 
-/** Checks the file content, not just the declared Content-Type. */
-function sniffImage(buf: Buffer): string | null {
-  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return 'image/png';
-  }
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
-  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
-    return 'image/webp';
-  }
-  const head = buf.subarray(0, 1024).toString('utf8').trimStart().toLowerCase();
-  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml';
-  return null;
-}
-
 const exportSchema = z.object({
   app: z.literal('enterpage'),
   version: z.literal(1),
   config: z.unknown(),
   status: z.array(z.unknown()).default([]),
+  /** Own icons as base64, keyed by id. Older exports have none. */
+  icons: z.record(z.string(), z.string().max(Math.ceil((ICON_MAX_BYTES * 4) / 3) + 4)).default({}),
 });
+
+const faviconBody = z.object({ url: z.string().trim().min(1).max(2000) });
 
 const by = (req: FastifyRequest) => currentAdmin(req)!;
 
@@ -116,7 +107,46 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
 
   app.get('/api/admin/config', async () => ({ config: await store.getConfig() }));
 
-  app.put('/api/admin/config', async (req) => ({ config: await store.saveConfig(req.body, by(req)) }));
+  /** Removes icons that no longer appear anywhere. Never fails the request. */
+  const cleanIcons = (config: Parameters<typeof collectIcons>[1]) =>
+    collectIcons(storage, config).then(
+      (n) => n && app.log.info({ removed: n }, 'Unbenutzte Icons gelöscht'),
+      (err) => app.log.warn({ err }, 'Icons aufräumen fehlgeschlagen'),
+    );
+
+  app.put('/api/admin/config', async (req) => {
+    const config = await store.saveConfig(req.body, by(req));
+    void cleanIcons(config);
+    return { config };
+  });
+
+  // Own icon for a link or category: PNG or WebP, already scaled down by the admin page.
+  app.post('/api/admin/icons', async (req, reply) => {
+    if (!Buffer.isBuffer(req.body)) return reply.code(400).send({ error: 'Bilddatei (PNG oder WebP) erwartet' });
+    try {
+      const id = await saveIcon(storage, req.body);
+      return reply.code(201).send({ id, icon: `img:${id}` });
+    } catch (err) {
+      if (err instanceof IconError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  // Fetches the icon of a web page for the admin page, which then scales it and uploads it as above.
+  app.post('/api/admin/favicon', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { url } = faviconBody.parse(req.body);
+    try {
+      const icon = await findFavicon(url);
+      return reply
+        .header('Content-Type', icon.type)
+        .header('Cache-Control', 'no-store')
+        .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+        .send(icon.data);
+    } catch (err) {
+      if (err instanceof IconError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
 
   app.get('/api/admin/status', async () => {
     const list = await store.listStatus();
@@ -147,7 +177,7 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
       return reply.code(400).send({ error: 'Bilddatei (PNG, JPG, WebP oder SVG) erwartet' });
     }
     const type = sniffImage(req.body);
-    if (!type) return reply.code(415).send({ error: 'Dateiformat nicht erkannt. Erlaubt: PNG, JPG, WebP, SVG' });
+    if (!type || !IMAGE_TYPES.includes(type)) return reply.code(415).send({ error: 'Dateiformat nicht erkannt. Erlaubt: PNG, JPG, WebP, SVG' });
     await storage.putBlob(`assets/${name}`, req.body, type);
     const config = await store.setLogoFlag(name === 'logo-light' ? 'light' : 'dark', true, by(req));
     return { config };
@@ -162,12 +192,19 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
   });
 
   app.get('/api/admin/export', async (_req, reply) => {
+    const config = await store.getConfig();
+    const icons: Record<string, string> = {};
+    for (const id of usedIcons(config)) {
+      const blob = isIconId(id) ? await storage.getBlob(iconKey(id)) : null;
+      if (blob) icons[id] = blob.data.toString('base64');
+    }
     const payload = {
       app: 'enterpage',
       version: 1,
       exportedAt: new Date().toISOString(),
-      config: await store.getConfig(),
+      config,
       status: await store.listStatus(),
+      icons,
     };
     const date = new Date().toISOString().slice(0, 10);
     return reply
@@ -175,7 +212,7 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
       .send(payload);
   });
 
-  app.post('/api/admin/import', { bodyLimit: 5 * 1024 * 1024 }, async (req, reply) => {
+  app.post('/api/admin/import', { bodyLimit: 20 * 1024 * 1024 }, async (req, reply) => {
     const parsed = exportSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Keine gültige enterpage-Exportdatei' });
     const config = siteConfigSchema.parse(parsed.data.config);
@@ -192,6 +229,16 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
         updatedBy: by(req),
       } satisfies StatusMessage;
     });
+    // Icons first, so the imported config never points to missing files. Broken entries are skipped.
+    let iconCount = 0;
+    for (const [id, b64] of Object.entries(parsed.data.icons)) {
+      if (!isIconId(id)) continue;
+      try {
+        if ((await saveIcon(storage, Buffer.from(b64, 'base64'))) === id) iconCount++;
+      } catch (err) {
+        if (!(err instanceof IconError)) throw err;
+      }
+    }
     const current = await store.getConfig();
     // Logo files are not part of the export, so keep the flags of this instance.
     const saved = await store.saveConfig(
@@ -200,7 +247,8 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
       { ignoreRevision: true },
     );
     await store.replaceStatus(status);
-    req.log.info({ by: by(req), categories: saved.categories.length, status: status.length }, 'Konfiguration importiert');
+    req.log.info({ by: by(req), categories: saved.categories.length, status: status.length, icons: iconCount }, 'Konfiguration importiert');
+    void cleanIcons(saved);
     return { config: saved, statusCount: status.length };
   });
 }

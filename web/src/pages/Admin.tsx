@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   SEARCH_PROVIDERS,
   SEVERITIES,
@@ -11,7 +11,7 @@ import {
   type StatusMessage,
 } from '../../../shared/schema';
 import { api, ApiError } from '../api';
-import { EditIcon, HomeIcon, LogoutIcon, PlusIcon, TrashIcon, UpIcon, DownIcon } from '../components/Icons';
+import { EditIcon, GripIcon, HomeIcon, LogoutIcon, MoveIcon, PlusIcon, TrashIcon, UpIcon, DownIcon } from '../components/Icons';
 import { IconPicker } from '../components/IconPicker';
 import { LayoutEditor } from '../components/LayoutEditor';
 import { CategoryIcon } from '../components/LibIcon';
@@ -21,7 +21,7 @@ import { StatusCard } from '../components/StatusList';
 import { errorText, useT, type Messages } from '../i18n';
 import { navigate } from '../router';
 import { applyAccent } from '../theme';
-import { formatDateTime, fromLocalInput, looksLikeRange, moveItem, slugId, splitRanges, toLocalInput } from '../util';
+import { formatDateTime, fromLocalInput, looksLikeRange, moveItem, moveLink, slugId, splitRanges, toLocalInput } from '../util';
 
 type Tab = 'branding' | 'search' | 'links' | 'status' | 'defaults' | 'access' | 'backup';
 
@@ -479,11 +479,27 @@ function SearchTab({ config, update }: TabProps) {
 
 // ---------------------------------------------------------------- Links
 
+/** Data type for drags inside the links tab. Not text/plain, so inputs don't take the drop as text. */
+const DND_TYPE = 'application/x-enterpage-item';
+
+type DragItem = { kind: 'link'; catId: string; linkId: string } | { kind: 'cat'; catId: string };
+/** Where a drop would land: before link `index` of a category (index = length: at the end), or before category `index`. */
+type DropTarget = { kind: 'link'; catId: string; index: number } | { kind: 'cat'; index: number };
+
+/** True when the pointer is in the lower half of the element. */
+const lowerHalf = (e: React.DragEvent) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  return e.clientY > r.top + r.height / 2;
+};
+
 function LinksTab({ config, update }: TabProps) {
   const t = useT();
   const tl = t.admin.links;
   const [editing, setEditing] = useState<{ catId: string; link: Link | null } | null>(null);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
+  const [drag, setDrag] = useState<DragItem | null>(null);
+  const [drop, setDrop] = useState<DropTarget | null>(null);
+  const [announce, setAnnounce] = useState('');
   const cats = config.categories;
   const setCats = (fn: (c: Category[]) => Category[]) => update((c) => ({ ...c, categories: fn(c.categories) }));
   const patchCat = (id: string, patch: Partial<Category>) => setCats((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
@@ -502,6 +518,59 @@ function LinksTab({ config, update }: TabProps) {
     setEditing(null);
   };
 
+  const moveTo = (fromCat: string, link: Link, toCat: string) => {
+    const target = cats.find((c) => c.id === toCat);
+    if (!target) return;
+    setCats((cs) => moveLink(cs, fromCat, link.id, toCat, target.links.length));
+    setAnnounce(tl.moved(link.title, target.title));
+  };
+
+  const endDrag = () => {
+    setDrag(null);
+    setDrop(null);
+  };
+
+  const startDrag = (e: React.DragEvent, item: DragItem, image?: Element | null) => {
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = 'move';
+    // Firefox only starts a drag with data set.
+    e.dataTransfer.setData(DND_TYPE, item.kind === 'link' ? item.linkId : item.catId);
+    if (image) e.dataTransfer.setDragImage(image, 20, 20);
+    setDrag(item);
+  };
+
+  /** Accepts the drag over this element when it is ours and of the right kind. */
+  const accept = (e: React.DragEvent, kind: DragItem['kind'], target: DropTarget) => {
+    if (!drag || drag.kind !== kind || !e.dataTransfer.types.includes(DND_TYPE)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    if (JSON.stringify(drop) !== JSON.stringify(target)) setDrop(target);
+  };
+
+  const onDrop = (e: React.DragEvent) => {
+    if (!drag || !drop) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (drag.kind === 'link' && drop.kind === 'link') {
+      const link = cats.find((c) => c.id === drag.catId)?.links.find((l) => l.id === drag.linkId);
+      const target = cats.find((c) => c.id === drop.catId);
+      setCats((cs) => moveLink(cs, drag.catId, drag.linkId, drop.catId, drop.index));
+      if (link && target && drag.catId !== drop.catId) setAnnounce(tl.moved(link.title, target.title));
+    } else if (drag.kind === 'cat' && drop.kind === 'cat') {
+      const from = cats.findIndex((c) => c.id === drag.catId);
+      if (from >= 0) {
+        const to = from < drop.index ? drop.index - 1 : drop.index;
+        setCats((cs) => moveItem(cs, from, to - from));
+      }
+    }
+    endDrag();
+  };
+
+  const linkMark = (catId: string, index: number) =>
+    drop?.kind === 'link' && drop.catId === catId && drop.index === index && drag?.kind === 'link';
+  const catMark = (index: number) => drop?.kind === 'cat' && drop.index === index && drag?.kind === 'cat';
+
   return (
     <section className="card panel">
       <header>
@@ -509,12 +578,38 @@ function LinksTab({ config, update }: TabProps) {
         <p>
           {tl.intro} {t.admin.contentNote}
         </p>
+        <small className="muted">{tl.dragHint}</small>
       </header>
       <ClientIpNote />
+      <div className="sr-only" aria-live="polite">
+        {announce}
+      </div>
 
       {cats.map((c, ci) => (
-        <div className="admin-cat" key={c.id}>
+        <div
+          className="admin-cat"
+          key={c.id}
+          data-dragging={drag?.kind === 'cat' && drag.catId === c.id}
+          data-drop-before={catMark(ci)}
+          data-drop-after={catMark(ci + 1) && ci === cats.length - 1}
+          data-drop-into={drop?.kind === 'link' && drop.catId === c.id && drag?.kind === 'link' && drag.catId !== c.id}
+          onDragOver={(e) => {
+            if (drag?.kind === 'cat') accept(e, 'cat', { kind: 'cat', index: lowerHalf(e) ? ci + 1 : ci });
+            // Anywhere on a category but not on a link: append there.
+            else accept(e, 'link', { kind: 'link', catId: c.id, index: c.links.length });
+          }}
+          onDrop={onDrop}
+        >
           <div className="admin-cat-head">
+            <span
+              className="drag-handle"
+              draggable
+              title={tl.dragCategory}
+              onDragStart={(e) => startDrag(e, { kind: 'cat', catId: c.id }, e.currentTarget.closest('.admin-cat'))}
+              onDragEnd={endDrag}
+            >
+              <GripIcon size={16} />
+            </span>
             <button className="icon-btn cat-icon-btn" onClick={() => setEditingCat(c)} aria-label={tl.catIcon}>
               {c.icon ? <CategoryIcon icon={c.icon} size={18} /> : <span className="faint">🙂</span>}
             </button>
@@ -546,7 +641,20 @@ function LinksTab({ config, update }: TabProps) {
           </div>
           <ul className="admin-links">
             {c.links.map((l, li) => (
-              <li key={l.id}>
+              <li
+                key={l.id}
+                draggable
+                data-dragging={drag?.kind === 'link' && drag.linkId === l.id && drag.catId === c.id}
+                data-drop-before={linkMark(c.id, li)}
+                data-drop-after={linkMark(c.id, li + 1) && li === c.links.length - 1}
+                onDragStart={(e) => startDrag(e, { kind: 'link', catId: c.id, linkId: l.id })}
+                onDragEnd={endDrag}
+                onDragOver={(e) => accept(e, 'link', { kind: 'link', catId: c.id, index: lowerHalf(e) ? li + 1 : li })}
+                onDrop={onDrop}
+              >
+                <span className="drag-handle" aria-hidden>
+                  <GripIcon size={16} />
+                </span>
                 <LinkIcon icon={l.icon} url={l.url} title={l.title} />
                 <div className="grow">
                   <div className="link-title">
@@ -562,6 +670,7 @@ function LinksTab({ config, update }: TabProps) {
                   <button className="icon-btn" disabled={li === c.links.length - 1} onClick={() => patchCat(c.id, { links: moveItem(c.links, li, 1) })} aria-label={t.common.moveDown}>
                     <DownIcon size={16} />
                   </button>
+                  {cats.length > 1 && <MoveMenu link={l} catId={c.id} categories={cats} onMove={(to) => moveTo(c.id, l, to)} />}
                   <button className="icon-btn" onClick={() => setEditing({ catId: c.id, link: l })} aria-label={tl.editLink(l.title)}>
                     <EditIcon size={16} />
                   </button>
@@ -571,6 +680,7 @@ function LinksTab({ config, update }: TabProps) {
                 </div>
               </li>
             ))}
+            {c.links.length === 0 && <li className="admin-links-empty faint">{tl.emptyCategory}</li>}
             <li>
               <button className="btn btn-sm btn-ghost" onClick={() => setEditing({ catId: c.id, link: null })}>
                 <PlusIcon size={15} /> {tl.addLink}
@@ -609,6 +719,54 @@ function LinksTab({ config, update }: TabProps) {
         />
       )}
     </section>
+  );
+}
+
+/** "Move to category" menu: the keyboard and touch way to do what drag and drop does. */
+function MoveMenu(props: { link: Link; catId: string; categories: Category[]; onMove: (catId: string) => void }) {
+  const tl = useT().admin.links;
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+
+  return (
+    <div className="move-menu" ref={ref}>
+      <button className="icon-btn" aria-haspopup="menu" aria-expanded={open} aria-label={tl.moveTo(props.link.title)} title={tl.moveToShort} onClick={() => setOpen((o) => !o)}>
+        <MoveIcon size={16} />
+      </button>
+      {open && (
+        <ul role="menu" aria-label={tl.moveTo(props.link.title)}>
+          {props.categories.map((c) => (
+            <li key={c.id} role="none">
+              <button
+                role="menuitem"
+                disabled={c.id === props.catId}
+                autoFocus={c.id === props.categories.find((x) => x.id !== props.catId)?.id}
+                onClick={() => {
+                  setOpen(false);
+                  props.onMove(c.id);
+                }}
+              >
+                <span className="move-menu-icon">{c.icon ? <CategoryIcon icon={c.icon} size={16} /> : null}</span>
+                {c.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -795,6 +953,7 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
             maxLength={500}
             label={tl.icon}
             placeholder={tl.iconPlaceholder}
+            faviconUrl={l.url}
             preview={<LinkIcon key={l.icon} icon={l.icon} url={l.url} title={l.title || '?'} />}
           />
           <small>{tl.iconHint}</small>

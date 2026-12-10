@@ -13,6 +13,8 @@ Die vollständige Spezifikation steht in [SPEC.md](SPEC.md).
 - Links nach Kategorien, Favoriten per Stern, eigene Links
 - Links und ganze Kategorien pro IP-Bereich ein- oder ausblenden (z. B. nur im Firmennetz oder nicht für einen Standort)
 - Eingebaute Icon-Bibliothek (gut 200 Icons) für Kategorien und Links, daneben Emoji, Bild-URL oder Favicon
+- Eigene Bilder als Icon (hochladen, einfügen oder hineinziehen) und Favicon-Import per Klick: Das Bild wird im Browser auf 128 px verkleinert, als WebP oder PNG gespeichert und mit Dauer-Cache ausgeliefert
+- Links per Drag & Drop sortieren und zwischen Kategorien verschieben, Kategorien ebenso (alternativ über Pfeile und ein Menü "In Kategorie verschieben")
 - Statusmeldungen (Störung, Warnung, Wartung, Info, Behoben) mit Zeitsteuerung, automatische Aktualisierung jede Minute
 - Hell- und Dunkelmodus, Deutsch, Französisch, Italienisch, Englisch (Browsersprache oder frei wählbar)
 - Kurzes Onboarding beim ersten Besuch: Sprache, Name (optional, für die Begrüssung), Suchmaschine

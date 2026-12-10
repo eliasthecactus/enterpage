@@ -1,9 +1,10 @@
 // enterpage service worker: keeps the app itself available when the server is unreachable.
-// It only caches the page shell, built assets and logos. API data is never served from here:
+// It only caches the page shell, built assets, own icons and logos. API data is never served from here:
 // the page keeps its own copy of the last config and knows when it is offline.
 
 const CACHE = 'enterpage-v1';
 const MAX_ASSETS = 40;
+const MAX_ICONS = 300;
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -18,8 +19,10 @@ self.addEventListener('activate', (event) => {
 
 /** Keeps the cache small: old hashed bundles from earlier deployments are dropped first. */
 async function trimAssets(cache) {
-  const keys = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith('/assets/'));
-  for (const req of keys.slice(0, Math.max(0, keys.length - MAX_ASSETS))) await cache.delete(req);
+  for (const [prefix, max] of [['/assets/', MAX_ASSETS], ['/api/public/icons/', MAX_ICONS]]) {
+    const keys = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith(prefix));
+    for (const req of keys.slice(0, Math.max(0, keys.length - max))) await cache.delete(req);
+  }
 }
 
 async function networkFirst(request, cacheKey) {
@@ -60,7 +63,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   // Built files have a content hash in their name, so a cached copy is always correct.
-  if (url.pathname.startsWith('/assets/') || url.pathname === '/favicon.svg') {
+  // Own icons are addressed by their content hash as well.
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/api/public/icons/') || url.pathname === '/favicon.svg') {
     event.respondWith(cacheFirst(request));
     return;
   }

@@ -28,6 +28,8 @@ export interface Storage {
   getBlob(key: string): Promise<StoredBlob | null>;
   putBlob(key: string, data: Buffer, contentType: string): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Blobs directly below a prefix ("icons/"), with their last change in ms since epoch. */
+  list(prefix: string): Promise<{ key: string; modified: number }[]>;
   ping(): Promise<void>;
 }
 

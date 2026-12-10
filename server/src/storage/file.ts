@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { assertKey, ConflictError, type Storage, type Stored, type StoredBlob } from './types.js';
 
@@ -82,6 +82,25 @@ export class FileStorage implements Storage {
       await rm(file, { force: true });
       await rm(`${file}.meta.json`, { force: true });
     });
+  }
+
+  async list(prefix: string) {
+    assertKey(prefix.replace(/\/$/, ''));
+    const dir = path.join(this.dir, prefix);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+    const out: { key: string; modified: number }[] = [];
+    for (const name of names) {
+      if (name.endsWith('.meta.json') || name.endsWith('.tmp')) continue;
+      const info = await stat(path.join(dir, name)).catch(() => null);
+      if (info?.isFile()) out.push({ key: `${prefix}${name}`, modified: info.mtimeMs });
+    }
+    return out;
   }
 
   async ping() {

@@ -68,7 +68,7 @@ Der Admin kann das Onboarding abschalten (`features.onboarding`, Standard an). D
   - Störungen sind nie wegklickbar. Andere Meldungen können MA ausblenden, wenn der Admin das erlaubt. Ausgeblendete Meldungen merkt sich der Browser.
   - Die Sektion aktualisiert sich alle 60 Sekunden ohne Neuladen.
   - Ohne aktive Meldungen erscheint ein dezenter Hinweis "Alle Systeme in Betrieb" (abschaltbar).
-- **Links:** Kategorien als Karten, Links als Liste oder Kacheln, jeweils mit Icon (Icon aus der eingebauten Bibliothek, Emoji oder Bild-URL, sonst Favicon der Zieldomain bzw. Initialen), Titel und optionaler Beschreibung. Kategorien haben optional ein Emoji oder ein Bibliotheks-Icon.
+- **Links:** Kategorien als Karten, Links als Liste oder Kacheln, jeweils mit Icon (eigenes Bild, Icon aus der eingebauten Bibliothek, Emoji oder Bild-URL, sonst Favicon der Zieldomain bzw. Initialen), Titel und optionaler Beschreibung. Kategorien haben optional ein eigenes Bild, ein Emoji oder ein Bibliotheks-Icon.
 - **Sichtbarkeit nach IP:** Ein Link oder eine ganze Kategorie kann auf IP-Bereiche beschränkt werden (4.9). Links, die für die eigene IP nicht gelten, liefert der Server gar nicht erst aus. Kategorien, die dadurch leer würden, entfallen ebenfalls.
 - **Favoriten:** Links lassen sich mit einem Stern markieren und erscheinen in der Sektion "Favoriten".
 - **Eigene Links:** MA können eigene Links ergänzen (falls vom Admin erlaubt).
@@ -135,10 +135,14 @@ Erreichbar unter `/admin`, nur aus erlaubten IP-Bereichen (4.8). Dort meldet sic
 1. **Branding:** Titel (optional, z. B. wenn das Logo den Namen schon zeigt), Untertitel, Browser-Tab-Titel, Akzentfarbe, Begrüssung und Uhr erlauben, Logo hell, Logo dunkel (PNG, SVG, JPG, WebP, max. 512 KB), Fusszeile.
 2. **Suche:** Suchfeld an/aus, vorgegebene Suchmaschine bzw. eigene URL-Vorlage mit `{query}`, Platzhalter, neuer Tab, Linkvorschläge an/aus.
 3. **Links:** Kategorien und Links anlegen, bearbeiten, sortieren, löschen, zwischen Kategorien verschieben. Felder: Titel, URL (nur `http`/`https`), Beschreibung, Icon, Stichworte, neuer Tab, "Nur sichtbar für" und "Ausgeblendet für" (IP-Bereiche, 4.9). Links und Kategorien mit Bereichen sind in der Liste mit "IP" markiert. Kategorien bearbeitet man über einen eigenen Dialog (Titel, Icon, IP-Bereiche). Für Icons gibt es eine durchsuchbare Bibliothek (gut 200 Icons von Lucide, Suche mit englischen Begriffen), gespeichert als `lib:<name>`. Die Icons sind ins Frontend eingebaut, es gibt keine Anfrage an Dritte.
+   - **Eigene Bilder:** Für Links und Kategorien lässt sich ein Bild hochladen, aus der Zwischenablage einfügen oder auf das Icon-Feld ziehen (alles, was der Browser anzeigen kann: PNG, JPG, GIF, WebP, SVG, ICO, AVIF). Der Browser des Admins verkleinert es auf höchstens 128 × 128 px (SVG wird auf 128 px gerendert, kleinere Rasterbilder bleiben gleich gross) und kodiert es als WebP oder PNG, je nachdem, was kleiner ist. Der Server nimmt nur PNG und WebP bis 256 KB und 512 × 512 px an, prüft den Inhalt und speichert unter dem SHA-256-Hash (`img:<id>`). Ausgeliefert wird mit `Cache-Control: immutable`, der Service Worker hält die Bilder auch offline bereit. So gibt es keine native Bildbibliothek auf dem Server.
+   - **Favicon holen:** Bei Links holt der Server das Icon der eingegebenen Adresse: zuerst die `<link rel="icon">`/`apple-touch-icon`-Angaben der Seite (SVG und grösste Angabe zuerst), dann `/favicon.ico`. Zeigt die Adresse direkt auf ein Bild, wird dieses genommen. Das Ergebnis läuft durch denselben Ablauf wie ein Upload. Der Server holt nur `http`/`https`, mit Zeitlimit (6 Sekunden) und Grössenlimit, und nur für den angemeldeten Admin. Das klappt auch für interne Seiten, die der Browser der Mitarbeitenden wegen Cross-Origin-Regeln oft nicht als Favicon laden kann. Interne Zertifikate: CA über `NODE_EXTRA_CA_CERTS` einbinden.
+   - **Aufräumen:** Nach jedem Speichern und Import löscht der Server Bilder, die keine Kategorie und kein Link mehr nutzt und die älter als 24 Stunden sind.
+   - **Verschieben:** Links lassen sich per Drag & Drop innerhalb einer Kategorie und in andere Kategorien ziehen (auf einen Link: davor oder danach, auf den Rest der Kategorie: ans Ende), Kategorien über den Griff im Kopf. Ohne Maus: Pfeile für die Reihenfolge und das Menü "In Kategorie verschieben".
 4. **Statusmeldungen:** alle Meldungen (aktiv, geplant, beendet), anlegen mit Vorschau, bearbeiten, "Behoben" (zeigt die Meldung 4 Stunden grün), "Beenden", löschen.
 5. **Layout und Funktionen:** Standard-Layout, Layout-Anpassung erlauben, eigene Links erlauben, "Alle Systeme in Betrieb" an/aus, Onboarding an/aus, Easter Eggs an/aus.
 6. **Zugriff:** erlaubte IP-Adressen und Bereiche für den Adminbereich (4.8).
-7. **Import und Export:** Konfiguration und Meldungen als JSON (Backup, Übertrag von Test nach Produktion). Logos und die IP-Bereiche des Adminbereichs sind nicht enthalten, die IP-Bereiche der Links schon.
+7. **Import und Export:** Konfiguration und Meldungen als JSON (Backup, Übertrag von Test nach Produktion). Logos und die IP-Bereiche des Adminbereichs sind nicht enthalten, die IP-Bereiche der Links und die eigenen Icons (Base64 im Feld `icons`) schon.
 
 Gleichzeitige Änderungen werden über eine Revisionsnummer erkannt: wer mit veralteter Revision speichert, erhält HTTP 409 und muss neu laden.
 
@@ -178,7 +182,7 @@ Gleichzeitige Änderungen werden über eine Revisionsnummer erkannt: wer mit ver
 
 Angriffsfläche bewusst klein:
 
-- **Öffentlich (ohne Anmeldung, nur lesend):** `/`, `/api/public/home`, `/api/public/status`, `/api/public/suggest`, `/api/public/assets/:name`, `/opensearch.xml`, `/healthz`. Diese Endpunkte liefern keine Admin-Namen und keine geplanten oder beendeten Meldungen.
+- **Öffentlich (ohne Anmeldung, nur lesend):** `/`, `/api/public/home`, `/api/public/status`, `/api/public/suggest`, `/api/public/assets/:name`, `/api/public/icons/:id`, `/opensearch.xml`, `/healthz`. Diese Endpunkte liefern keine Admin-Namen und keine geplanten oder beendeten Meldungen.
 - **Admin:** alles unter `/api/admin`, zuerst IP-Prüfung, dann Session-Prüfung. Ohne gesetztes Admin-Konto gibt es diese Endpunkte gar nicht.
 - **Admin-Anmeldung:** Vergleich in konstanter Zeit, Rate-Limit 10 Versuche pro 15 Minuten und IP, Passwort mind. 12 Zeichen, Fehlversuche werden mit IP geloggt.
 - **Session:** verschlüsseltes Cookie `enterpage_admin`, nur für den Pfad `/api/admin`, `HttpOnly`, `SameSite=Strict`, `Secure` immer bei einer `https`-`PUBLIC_URL` (Adminbereich dann nur über HTTPS), sonst sobald der Request selbst über HTTPS kommt. Standard 8 Stunden. Kein serverseitiger Session-Store.
@@ -231,6 +235,7 @@ Dateien unter `DATA_DIR` (Standard `./data`, im Container `/data`). Schreiben er
 | `status.json` | Statusmeldungen | nur aktive, ohne Admin-Namen |
 | `access.json` | erlaubte IP-Bereiche für den Adminbereich | nein |
 | `assets/logo-light`, `assets/logo-dark` | Logos inkl. Content-Type | ja |
+| `icons/<id>` | eigene Icons (PNG/WebP, Name = Hash des Inhalts) | ja |
 
 Konfiguration, Meldungen und IP-Bereiche werden 10 Sekunden gecacht (`CACHE_TTL_SECONDS`).
 
@@ -242,7 +247,7 @@ SiteConfig {
   branding: { title, subtitle, pageTitle, accentColor, showGreeting, showClock, footerText, hasLogoLight, hasLogoDark }
   search: { enabled, provider: 'google'|'bing'|'duckduckgo'|'custom', urlTemplate, placeholder, openInNewTab, suggestLinks }
   categories: [{ id, title, icon?, includeRanges[], excludeRanges[], links: [{ id, title, url, description?, icon?, keywords[], openInNewTab, includeRanges[], excludeRanges[] }] }]
-  // icon: Emoji, https-Bild-URL (nur Links) oder "lib:<name>" aus der Icon-Bibliothek
+  // icon: Emoji, https-Bild-URL (nur Links), "lib:<name>" aus der Icon-Bibliothek oder "img:<id>" (eigenes Bild)
   features: { allowCustomLayout, allowPersonalLinks, showAllClear, onboarding, easterEggs }
   defaultLayout: UserLayout
   updatedAt, updatedBy
@@ -278,6 +283,7 @@ UserBackup { app: 'enterpage', kind: 'user-settings', version: 1, exportedAt, pr
 | GET | `/api/public/home` | öffentlich | Konfiguration und aktive Meldungen |
 | GET | `/api/public/status` | öffentlich | aktive Meldungen (Polling) |
 | GET | `/api/public/assets/:name` | öffentlich | Logo |
+| GET | `/api/public/icons/:id` | öffentlich | eigenes Icon (unveränderlich, ein Jahr gecacht) |
 | GET | `/api/public/suggest?q=` | öffentlich | Vorschläge für die Adressleiste (OpenSearch-Format) |
 | GET | `/opensearch.xml` | öffentlich | Startseite als Suchmaschine für Browser |
 | POST | `/api/admin/login` | IP, Rate-Limit | Admin-Anmeldung |
@@ -287,6 +293,8 @@ UserBackup { app: 'enterpage', kind: 'user-settings', version: 1, exportedAt, pr
 | GET/POST | `/api/admin/status` | IP, Admin | alle Meldungen / neue Meldung |
 | PUT/DELETE | `/api/admin/status/:id` | IP, Admin | Meldung ändern / löschen |
 | PUT/DELETE | `/api/admin/assets/:name` | IP, Admin | Logo hochladen / entfernen |
+| POST | `/api/admin/icons` | IP, Admin | eigenes Icon hochladen (PNG/WebP) |
+| POST | `/api/admin/favicon` | IP, Admin, Rate-Limit | Icon einer Webseite holen (liefert das Rohbild) |
 | GET/PUT | `/api/admin/access` | IP, Admin | IP-Bereiche lesen / speichern |
 | GET | `/api/admin/export` | IP, Admin | Export als JSON |
 | POST | `/api/admin/import` | IP, Admin | Import aus JSON |
@@ -354,7 +362,7 @@ Alternativ per Docker: `docker compose up --build`, danach `http://localhost:808
 
 ## 12. Qualitätssicherung
 
-- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Sichtbarkeit von Kategorien und Links nach IP-Bereich, Aufruf unter anderer Adresse als `PUBLIC_URL`, OpenSearch und Vorschläge, Zeitsteuerung der Meldungen.
+- API-Tests mit Vitest (Fastify `inject`): öffentliche Endpunkte ohne Cookie, Admin-Login und Rate-Limit, CSRF, Validierung, Revisionskonflikt, Logos, eigene Icons (Upload, Favicon-Import gegen einen lokalen Testserver, Aufräumen), Verschieben von Links, Import/Export, IP-Bereiche (IPv4, IPv6, Aussperr-Schutz, ENV-Vorrang, `X-Forwarded-For` nur über `TRUST_PROXY`), Sichtbarkeit von Kategorien und Links nach IP-Bereich, Aufruf unter anderer Adresse als `PUBLIC_URL`, OpenSearch und Vorschläge, Zeitsteuerung der Meldungen.
 - CI (`.github/workflows/ci.yml`) bei jedem Push und Pull Request: Typecheck (inkl. Vollständigkeit der Übersetzungen), Tests, Build, `npm audit`, Docker-Build ohne Push.
 
 ### 12.1 Releases und automatische Updates

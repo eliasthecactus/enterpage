@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { IMG_PREFIX, iconImageId, iconImageUrl } from '../iconImage';
 import { LIB_PREFIX, LibIcon, libIconName } from './LibIcon';
 
 interface Props {
@@ -8,7 +9,7 @@ interface Props {
   big?: boolean;
 }
 
-/** Library icon, emoji, image URL, the target's favicon, or initials as last fallback. */
+/** Own image, library icon, emoji, image URL, the target's favicon, or initials as last fallback. */
 export function LinkIcon({ icon, url, title, big }: Props) {
   const [failed, setFailed] = useState(false);
   const cls = `link-icon${big ? ' big' : ''}`;
@@ -20,8 +21,16 @@ export function LinkIcon({ icon, url, title, big }: Props) {
       </span>
     );
   }
-  // Unknown library name (e.g. from a newer version): fall back to the favicon.
-  if (icon?.startsWith(LIB_PREFIX)) icon = '';
+  const img = iconImageId(icon);
+  if (img && !failed) {
+    return (
+      <span className={`${cls} own`}>
+        <img src={iconImageUrl(img)} alt="" loading="lazy" onError={() => setFailed(true)} />
+      </span>
+    );
+  }
+  // Unknown library name (e.g. from a newer version) or missing image: fall back to the favicon.
+  if (icon?.startsWith(LIB_PREFIX) || icon?.startsWith(IMG_PREFIX)) icon = '';
   const initials = title
     .split(/\s+/)
     .map((w) => w[0])
