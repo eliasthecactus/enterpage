@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LANGUAGES,
+  personalLinkSchema,
   SEARCH_PROVIDERS,
   type Category,
   type HomeData,
@@ -26,7 +27,7 @@ import { StatusCard } from '../components/StatusList';
 import { fireEgg, roman, specialDay } from '../eggs';
 import { LANGUAGE_NAMES, useI18n, useT } from '../i18n';
 import { loadOfflineConfig, saveOfflineConfig } from '../offline';
-import { clearPrefs, defaultPrefs, downloadBackup, loadPrefs, readBackup, savePrefs } from '../prefs';
+import { clearPrefs, defaultPrefs, downloadBackup, loadPrefs, onPrefsChanged, readBackup, savePrefs } from '../prefs';
 import { applyAccent, applyTheme, useIsDark } from '../theme';
 import { effectiveLayout, formatDate, formatTime, greeting, orderedCategories, relativeDay, slugId } from '../util';
 
@@ -35,6 +36,12 @@ const STATUS_POLL_MS = 60_000;
 const RETRY_MS = 20_000;
 
 const PROVIDER_NAMES = { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo' } as const;
+
+/** Only what changes, or a function that gets the current settings. */
+type PrefsPatch = Partial<UserPrefs> | ((current: UserPrefs) => Partial<UserPrefs>);
+
+/** All settings from a backup or the welcome screen: replaces everything, also what is not set there. */
+const allPrefs = (p: UserPrefs): UserPrefs => ({ ...defaultPrefs(), layout: undefined, collapsed: undefined, ...p });
 
 /** Choices offered to the person: the public engines, plus the organisation's own template if there is one. */
 function searchChoices(config: PublicConfig): Exclude<UserSearchChoice, 'default'>[] {
@@ -59,6 +66,8 @@ export function Home() {
   // null = first visit: onboarding (if the admin enabled it), otherwise defaults until something is changed.
   const [storedPrefs, setStoredPrefs] = useState<UserPrefs | null>(loadPrefs);
   const [storageOk, setStorageOk] = useState(true);
+  // Latest settings of this tab, for when the browser storage can't be used.
+  const memory = useRef({ prefs: storedPrefs, saved: true });
   const [settingsOpen, setSettingsOpen] = useState(false);
   // /?q=…: the page is used as the browser's search engine (e.g. in networks without internet).
   const [urlQuery] = useState(() => new URLSearchParams(window.location.search).get('q')?.trim().slice(0, 200) ?? '');
@@ -119,11 +128,28 @@ export function Home() {
   }, [data, offline, loadHome]);
 
   const updatePrefs = useCallback(
-    (next: UserPrefs) => {
+    (patch: PrefsPatch) => {
+      // Start from what is stored now, not from this tab's copy: another tab may have changed it.
+      const current = (memory.current.saved && loadPrefs()) || memory.current.prefs || defaultPrefs();
+      const next = { ...current, ...(typeof patch === 'function' ? patch(current) : patch) };
+      const saved = savePrefs(next);
+      memory.current = { prefs: next, saved };
       setStoredPrefs(next);
-      setStorageOk(savePrefs(next));
+      setStorageOk(saved);
       setLanguagePref(next.language);
     },
+    [setLanguagePref],
+  );
+
+  // Changes from other tabs show up here right away.
+  useEffect(
+    () =>
+      onPrefsChanged(() => {
+        const next = loadPrefs();
+        memory.current = { prefs: next, saved: true };
+        setStoredPrefs(next);
+        setLanguagePref(next?.language ?? 'auto');
+      }),
     [setLanguagePref],
   );
 
@@ -147,7 +173,7 @@ export function Home() {
 
   // A search from the address bar should not end in the welcome screen.
   if (!storedPrefs && config.features.onboarding && !urlQuery) {
-    return <Onboarding config={config} isDark={isDark} onDone={updatePrefs} />;
+    return <Onboarding config={config} isDark={isDark} onDone={(p) => updatePrefs(allPrefs(p))} />;
   }
   const prefs = shownPrefs;
 
@@ -160,12 +186,17 @@ export function Home() {
   const eggs = config.features.easterEggs;
 
   const toggleFavorite = (id: string) =>
-    updatePrefs({
-      ...prefs,
-      favorites: prefs.favorites.includes(id) ? prefs.favorites.filter((x) => x !== id) : [...prefs.favorites, id],
+    updatePrefs((p) => {
+      const others = p.favorites.filter((x) => x !== id);
+      // Decided by what the person saw when clicking.
+      return { favorites: prefs.favorites.includes(id) ? others : [...others, id] };
     });
 
-  const setLayout = (l: UserLayout) => updatePrefs({ ...prefs, layout: l });
+  const toggleCollapse = (id: string) =>
+    updatePrefs((p) => {
+      const others = effectiveLayout(config, p).collapsedCategories.filter((x) => x !== id);
+      return { collapsed: layout.collapsedCategories.includes(id) ? others : [...others, id].slice(-200) };
+    });
 
   const searchLinks: SearchLink[] = [
     ...config.categories.flatMap((c) => c.links.map((l) => ({ ...l, category: c.title }))),
@@ -179,7 +210,9 @@ export function Home() {
         // Unknown while offline: neither old messages nor "all systems operational".
         if (offline) return null;
         if (visibleStatus.length === 0) {
-          return config.features.showAllClear ? (
+          // A dismissed problem is still a problem: then show nothing instead of "all systems operational".
+          const problem = status.some((m) => m.severity !== 'info' && m.severity !== 'resolved');
+          return config.features.showAllClear && !problem ? (
             <div className="all-clear" key={id}>
               <span className="dot" /> {t.home.allClear}
             </div>
@@ -193,7 +226,7 @@ export function Home() {
                 m={m}
                 onDismiss={
                   m.dismissible && m.severity !== 'outage'
-                    ? () => updatePrefs({ ...prefs, dismissedStatus: [...prefs.dismissedStatus, m.id].slice(-200) })
+                    ? () => updatePrefs((p) => ({ dismissedStatus: [...p.dismissedStatus.filter((x) => x !== m.id), m.id].slice(-200) }))
                     : undefined
                 }
               />
@@ -219,7 +252,7 @@ export function Home() {
           </section>
         );
       case 'links':
-        return <LinksSection key={id} categories={config.categories} layout={layout} prefs={prefs} onToggleFavorite={toggleFavorite} onLayout={setLayout} />;
+        return <LinksSection key={id} categories={config.categories} layout={layout} prefs={prefs} onToggleFavorite={toggleFavorite} onToggleCollapse={toggleCollapse} />;
       case 'personal':
         if (!config.features.allowPersonalLinks) return null;
         return (
@@ -300,6 +333,7 @@ export function Home() {
           onPrefs={updatePrefs}
           onResetAll={() => {
             clearPrefs();
+            memory.current = { prefs: null, saved: true };
             setLanguagePref('auto');
             setSettingsOpen(false);
             setStoredPrefs(null);
@@ -506,21 +540,13 @@ function LinksSection(props: {
   layout: UserLayout;
   prefs: UserPrefs;
   onToggleFavorite: (id: string) => void;
-  onLayout: (l: UserLayout) => void;
+  onToggleCollapse: (id: string) => void;
 }) {
   const t = useT();
   const { layout, prefs } = props;
   const cats = orderedCategories(props.categories, layout).filter((c) => !layout.hiddenCategories.includes(c.id) && c.links.length > 0);
   if (cats.length === 0) return null;
   const colClass = layout.columns === 'auto' ? '' : ` cols-${layout.columns}`;
-
-  const toggleCollapse = (id: string) => {
-    const collapsed = layout.collapsedCategories.includes(id);
-    props.onLayout({
-      ...layout,
-      collapsedCategories: collapsed ? layout.collapsedCategories.filter((x) => x !== id) : [...layout.collapsedCategories, id],
-    });
-  };
 
   return (
     <section aria-label={t.home.linksRegion} className={`cat-grid${colClass}`}>
@@ -529,7 +555,7 @@ function LinksSection(props: {
         return (
           <div key={c.id} className={`card cat${collapsed ? ' collapsed' : ''}`}>
             <div className="cat-head">
-              <button className="cat-toggle" aria-expanded={!collapsed} onClick={() => toggleCollapse(c.id)}>
+              <button className="cat-toggle" aria-expanded={!collapsed} onClick={() => props.onToggleCollapse(c.id)}>
                 <CategoryIcon icon={c.icon} />
                 <h3>{c.title}</h3>
                 <span className="faint" style={{ fontSize: 13 }}>
@@ -582,7 +608,7 @@ function SettingsPanel(props: {
   layout: UserLayout;
   prefs: UserPrefs;
   lockStatus: boolean;
-  onPrefs: (p: UserPrefs) => void;
+  onPrefs: (patch: PrefsPatch) => void;
   onResetAll: () => void;
   onClose: () => void;
 }) {
@@ -603,7 +629,13 @@ function SettingsPanel(props: {
       setErr(t.settings.invalidUrl);
       return;
     }
-    props.onPrefs({ ...prefs, personalLinks: [...prefs.personalLinks, { id: slugId(title), title: title.trim(), url: normalized }] });
+    // Same rules as when reading the settings again, so nothing unreadable is ever saved.
+    const link = personalLinkSchema.safeParse({ id: slugId(title), title, url: normalized });
+    if (!link.success) {
+      setErr(link.error.issues.some((i) => i.path[0] === 'url') ? t.settings.invalidUrl : t.errors.invalid);
+      return;
+    }
+    props.onPrefs((p) => ({ personalLinks: [...p.personalLinks, link.data].slice(0, 50) }));
     setTitle('');
     setUrl('');
     setErr('');
@@ -621,9 +653,9 @@ function SettingsPanel(props: {
     >
       <div className="group">
         <h3>{t.settings.personal}</h3>
-        <NameField value={prefs.name} onChange={(name) => props.onPrefs({ ...prefs, name })} />
-        <LanguageSelect value={prefs.language} onChange={(language) => props.onPrefs({ ...prefs, language })} />
-        {config.search.enabled && <SearchChoice config={config} value={prefs.search} onChange={(search) => props.onPrefs({ ...prefs, search })} />}
+        <NameField value={prefs.name} onChange={(name) => props.onPrefs({ name })} />
+        <LanguageSelect value={prefs.language} onChange={(language) => props.onPrefs({ language })} />
+        {config.search.enabled && <SearchChoice config={config} value={prefs.search} onChange={(search) => props.onPrefs({ search })} />}
       </div>
 
       {config.features.allowCustomLayout && (
@@ -631,12 +663,12 @@ function SettingsPanel(props: {
           <LayoutEditor
             layout={props.layout}
             categories={config.categories}
-            onChange={(l) => props.onPrefs({ ...prefs, layout: l })}
+            onChange={(l) => props.onPrefs({ layout: l })}
             lockStatus={props.lockStatus}
             hidePersonal={!config.features.allowPersonalLinks}
           />
           <div>
-            <button className="btn btn-sm btn-ghost" onClick={() => props.onPrefs({ ...prefs, layout: undefined })}>
+            <button className="btn btn-sm btn-ghost" onClick={() => props.onPrefs({ layout: undefined, collapsed: undefined })}>
               {t.settings.resetLayout}
             </button>
           </div>
@@ -657,7 +689,7 @@ function SettingsPanel(props: {
                   <button
                     className="icon-btn"
                     aria-label={t.settings.removeLink(l.title)}
-                    onClick={() => props.onPrefs({ ...prefs, personalLinks: prefs.personalLinks.filter((x) => x.id !== l.id) })}
+                    onClick={() => props.onPrefs((p) => ({ personalLinks: p.personalLinks.filter((x) => x.id !== l.id) }))}
                   >
                     <CloseIcon size={16} />
                   </button>
@@ -686,7 +718,7 @@ function SettingsPanel(props: {
           <ImportButton
             label={t.settings.import}
             onPrefs={(p) => {
-              props.onPrefs(p);
+              props.onPrefs(allPrefs(p));
               setBackupMsg('imported');
             }}
             onError={() => setBackupMsg('invalid')}

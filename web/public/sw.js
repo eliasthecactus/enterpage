@@ -17,6 +17,8 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+const isHtml = (response) => (response.headers.get('content-type') ?? '').startsWith('text/html');
+
 /** Keeps the cache small: old hashed bundles from earlier deployments are dropped first. */
 async function trimAssets(cache) {
   for (const [prefix, max] of [['/assets/', MAX_ASSETS], ['/api/public/icons/', MAX_ICONS]]) {
@@ -25,11 +27,12 @@ async function trimAssets(cache) {
   }
 }
 
-async function networkFirst(request, cacheKey) {
+/** `accept` decides which successful answers are kept for offline use. */
+async function networkFirst(request, cacheKey, accept = () => true) {
   const cache = await caches.open(CACHE);
   try {
     const response = await fetch(request);
-    if (response.ok) await cache.put(cacheKey ?? request, response.clone());
+    if (response.ok && accept(response)) await cache.put(cacheKey ?? request, response.clone());
     return response;
   } catch (err) {
     const cached = await cache.match(cacheKey ?? request);
@@ -59,7 +62,9 @@ self.addEventListener('fetch', (event) => {
   // Pages: always try the server, fall back to the last start page (same index.html for every route).
   if (request.mode === 'navigate') {
     if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return;
-    event.respondWith(networkFirst(request, '/'));
+    // Opened directly in a tab, but not the start page: API, health check, files like /opensearch.xml.
+    if (url.pathname.startsWith('/api/') || url.pathname === '/healthz' || /\.[^/]+$/.test(url.pathname)) return;
+    event.respondWith(networkFirst(request, '/', isHtml));
     return;
   }
   // Built files have a content hash in their name, so a cached copy is always correct.

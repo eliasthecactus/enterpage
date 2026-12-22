@@ -55,6 +55,7 @@ export const de = {
     password: 'Passwort',
     invalidCredentials: 'Benutzername oder Passwort falsch',
     loggedOut: 'Du wurdest abgemeldet.',
+    expired: 'Deine Sitzung ist abgelaufen. Melde dich wieder an, nicht gespeicherte Änderungen bleiben erhalten.',
   },
   home: {
     loadFailed: 'Die Startseite konnte nicht geladen werden.',

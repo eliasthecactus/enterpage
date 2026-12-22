@@ -1,4 +1,4 @@
-import { api, ApiError } from './api';
+import { api, ApiError, noteStatus } from './api';
 
 /** Own icons are stored as "img:<id>" and served from here. */
 export const IMG_PREFIX = 'img:';
@@ -74,6 +74,7 @@ export async function importFavicon(pageUrl: string): Promise<string> {
     body: JSON.stringify({ url: pageUrl }),
     credentials: 'same-origin',
   });
+  noteStatus('/api/admin/favicon', res.status);
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data.error ?? `Fehler ${res.status}`);

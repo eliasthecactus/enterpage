@@ -10,7 +10,7 @@ import {
   type StatusInput,
   type StatusMessage,
 } from '../../../shared/schema';
-import { api, ApiError } from '../api';
+import { api, ApiError, onSessionLost } from '../api';
 import { EditIcon, GripIcon, HomeIcon, LogoutIcon, MoveIcon, PlusIcon, TrashIcon, UpIcon, DownIcon } from '../components/Icons';
 import { IconPicker } from '../components/IconPicker';
 import { LayoutEditor } from '../components/LayoutEditor';
@@ -44,6 +44,11 @@ type Gate = 'checking' | 'login' | 'loggedOut' | 'ready' | 'unreachable';
 export function Admin() {
   const t = useT();
   const [gate, setGate] = useState<Gate>('checking');
+  // Session ended while the panel is open: the login form covers it, unsaved changes stay.
+  const [expired, setExpired] = useState(false);
+  const [logins, setLogins] = useState(0);
+
+  useEffect(() => onSessionLost(() => setExpired(true)), []);
 
   useEffect(() => {
     api
@@ -77,10 +82,31 @@ export function Admin() {
     );
   }
   if (gate === 'login' || gate === 'loggedOut') return <AdminLogin loggedOut={gate === 'loggedOut'} onLoggedIn={() => setGate('ready')} />;
-  return <AdminPanel onSessionLost={() => setGate('login')} onLoggedOut={() => setGate('loggedOut')} />;
+  return (
+    <>
+      {expired && (
+        <AdminLogin
+          expired
+          onLoggedIn={() => {
+            setExpired(false);
+            setLogins((n) => n + 1);
+          }}
+        />
+      )}
+      <div hidden={expired}>
+        <AdminPanel
+          logins={logins}
+          onLoggedOut={() => {
+            setExpired(false);
+            setGate('loggedOut');
+          }}
+        />
+      </div>
+    </>
+  );
 }
 
-function AdminLogin({ loggedOut, onLoggedIn }: { loggedOut: boolean; onLoggedIn: () => void }) {
+function AdminLogin({ loggedOut, expired, onLoggedIn }: { loggedOut?: boolean; expired?: boolean; onLoggedIn: () => void }) {
   const t = useT();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -107,6 +133,7 @@ function AdminLogin({ loggedOut, onLoggedIn }: { loggedOut: boolean; onLoggedIn:
           <h1>{t.admin.loginTitle}</h1>
         </header>
         {loggedOut && !error && <div className="ok-box">{t.login.loggedOut}</div>}
+        {expired && !error && <div className="warn-box">{t.login.expired}</div>}
         {error != null && (
           <div className="error-box" role="alert">
             {error instanceof ApiError && error.status === 401 ? t.login.invalidCredentials : errorText(error, t)}
@@ -131,15 +158,18 @@ function AdminLogin({ loggedOut, onLoggedIn }: { loggedOut: boolean; onLoggedIn:
   );
 }
 
-function AdminPanel({ onSessionLost, onLoggedOut }: { onSessionLost: () => void; onLoggedOut: () => void }) {
+function AdminPanel({ logins, onLoggedOut }: { logins: number; onLoggedOut: () => void }) {
   const t = useT();
   const [saved, setSaved] = useState<SiteConfig | null>(null);
   const [draft, setDraft] = useState<SiteConfig | null>(null);
   const [tab, setTab] = useState<Tab>(() => (window.location.hash.slice(1) as Tab) || 'branding');
   const [msg, setMsg] = useState<Msg | null>(null);
   const [busy, setBusy] = useState(false);
+  const loaded = saved !== null;
 
+  // Runs again after a new login only if the first load failed, so a draft is never replaced.
   useEffect(() => {
+    if (loaded) return;
     api
       .get<{ config: SiteConfig }>('/api/admin/config')
       .then(({ config }) => {
@@ -147,11 +177,8 @@ function AdminPanel({ onSessionLost, onLoggedOut }: { onSessionLost: () => void;
         setDraft(config);
         applyAccent(config.branding.accentColor);
       })
-      .catch((err) => {
-        if (err instanceof ApiError && err.status === 401) onSessionLost();
-        else setMsg({ kind: 'error', text: (tt) => errorText(err, tt) });
-      });
-  }, [onSessionLost]);
+      .catch((err) => setMsg({ kind: 'error', text: (tt) => errorText(err, tt) }));
+  }, [logins, loaded]);
 
   useEffect(() => {
     document.title = saved?.branding.title ? `${t.admin.title} · ${saved.branding.title}` : t.admin.title;
@@ -182,7 +209,7 @@ function AdminPanel({ onSessionLost, onLoggedOut }: { onSessionLost: () => void;
       setDraft(config);
       setMsg({ kind: 'ok', text: (tt) => tt.admin.saved });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return onSessionLost();
+      if (err instanceof ApiError && err.status === 401) return; // login form, then save again
       setMsg({
         kind: 'error',
         text: (tt) => (err instanceof ApiError && err.status === 409 ? tt.admin.conflict : errorText(err, tt)),
@@ -949,7 +976,8 @@ function LinkForm(props: { categories: Category[]; catId: string; link: Link | n
           <span>{tl.icon}</span>
           <IconPicker
             value={l.icon}
-            onChange={(icon) => setL({ ...l, icon })}
+            // Not from `l`: an import finishes later, and the form may have changed meanwhile.
+            onChange={(icon) => setL((cur) => ({ ...cur, icon }))}
             maxLength={500}
             label={tl.icon}
             placeholder={tl.iconPlaceholder}
@@ -990,7 +1018,10 @@ function StatusTab() {
   const load = () =>
     api
       .get<{ status: StatusMessage[] }>('/api/admin/status')
-      .then((r) => setList(r.status))
+      .then((r) => {
+        setList(r.status);
+        setErr(null);
+      })
       .catch((e) => setErr(e));
 
   useEffect(() => {
@@ -1088,7 +1119,8 @@ function StatusTab() {
                             {tst.resolve}
                           </button>
                         )}
-                        {st !== 'ended' && (
+                        {/* A planned message has nothing to end yet: edit or delete it. */}
+                        {st === 'active' && (
                           <button className="btn btn-sm" onClick={() => endNow(m)}>
                             {tst.end}
                           </button>
