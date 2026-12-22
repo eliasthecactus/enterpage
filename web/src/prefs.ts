@@ -1,4 +1,4 @@
-import { userBackupSchema, userPrefsSchema, type UserBackup, type UserPrefs } from '../../shared/schema';
+import { repairPrefs, userBackupSchema, userPrefsSchema, type UserBackup, type UserPrefs } from '../../shared/schema';
 
 /** Personal settings live only in this browser. The server never sees them. */
 const KEY = 'enterpage.prefs';
@@ -10,8 +10,7 @@ export function loadPrefs(): UserPrefs | null {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
-    const parsed = userPrefsSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : null;
+    return repairPrefs(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -25,6 +24,14 @@ export function savePrefs(prefs: UserPrefs): boolean {
   } catch {
     return false;
   }
+}
+
+/** Calls back when another tab changed the settings. Returns the unsubscribe function. */
+export function onPrefsChanged(fn: () => void): () => void {
+  // key null: the whole storage was cleared.
+  const listener = (e: StorageEvent) => (e.key === KEY || e.key === null) && fn();
+  window.addEventListener('storage', listener);
+  return () => window.removeEventListener('storage', listener);
 }
 
 export function clearPrefs() {

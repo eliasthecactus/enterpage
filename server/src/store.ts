@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
 import {
   adminAccessSchema,
+  CONFIG_SCHEMA_VERSION,
   siteConfigSchema,
   statusInputSchema,
   type AdminAccess,
@@ -19,12 +20,14 @@ const ACCESS_KEY = 'access.json';
 /**
  * Before multi-language support these German defaults were stored as values.
  * Empty now means "translated default", so drop them when they were never changed.
+ * Only for configs from before schemaVersion 1: later on, these texts are what the admin typed.
  */
-function migrateConfig(config: SiteConfig): SiteConfig {
+export function migrateConfig(config: SiteConfig): SiteConfig {
+  if (config.schemaVersion >= CONFIG_SCHEMA_VERSION) return config;
   const { branding, search } = config;
-  if (branding.pageTitle !== 'Startseite' && search.placeholder !== 'Im Web suchen oder Link finden') return config;
   return {
     ...config,
+    schemaVersion: CONFIG_SCHEMA_VERSION,
     branding: { ...branding, pageTitle: branding.pageTitle === 'Startseite' ? '' : branding.pageTitle },
     search: { ...search, placeholder: search.placeholder === 'Im Web suchen oder Link finden' ? '' : search.placeholder },
   };
@@ -72,6 +75,7 @@ interface StatusDoc {
 /** First-run content, so a fresh instance shows something useful. */
 export function seedConfig(): SiteConfig {
   return siteConfigSchema.parse({
+    schemaVersion: CONFIG_SCHEMA_VERSION,
     branding: { title: 'enterpage', subtitle: 'Alles Wichtige für deinen Arbeitstag' },
     categories: [
       {
@@ -157,6 +161,7 @@ export class Store {
     }
     const next: SiteConfig = {
       ...parsed,
+      schemaVersion: CONFIG_SCHEMA_VERSION,
       // Logo flags are owned by the asset endpoints, not by the form.
       branding: {
         ...parsed.branding,

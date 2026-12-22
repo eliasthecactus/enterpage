@@ -8,6 +8,20 @@ export class ApiError extends Error {
   }
 }
 
+const SESSION_LOST = 'enterpage:session-lost';
+
+/** Reports a 401 from the admin API, except for the login and the session check, which expect it. */
+export function noteStatus(url: string, status: number) {
+  if (status === 401 && url.startsWith('/api/admin/') && url !== '/api/admin/login' && url !== '/api/admin/me') {
+    window.dispatchEvent(new Event(SESSION_LOST));
+  }
+}
+
+export function onSessionLost(fn: () => void): () => void {
+  window.addEventListener(SESSION_LOST, fn);
+  return () => window.removeEventListener(SESSION_LOST, fn);
+}
+
 async function request<T>(method: string, url: string, body?: unknown, contentType?: string): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   let payload: BodyInit | undefined;
@@ -19,6 +33,7 @@ async function request<T>(method: string, url: string, body?: unknown, contentTy
     headers['Content-Type'] = 'application/json';
   }
   const res = await fetch(url, { method, headers, body: payload, credentials: 'same-origin' });
+  noteStatus(url, res.status);
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

@@ -20,7 +20,8 @@ export function effectiveLayout(config: SiteConfig, prefs: UserPrefs): UserLayou
   const base = config.features.allowCustomLayout && prefs.layout ? prefs.layout : config.defaultLayout;
   const known = new Set(base.sections.map((s) => s.id));
   const sections = [...base.sections, ...SECTION_IDS.filter((id) => !known.has(id)).map((id) => ({ id, visible: true }))];
-  return { ...base, sections };
+  // Collapsing is no layout change: it also works when the admin doesn't allow own layouts.
+  return { ...base, sections, collapsedCategories: prefs.collapsed ?? base.collapsedCategories };
 }
 
 export function orderedCategories(categories: Category[], layout: UserLayout) {

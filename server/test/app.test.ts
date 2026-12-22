@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import { buildApp } from '../src/app.js';
 import { loadEnv } from '../src/env.js';
 import { ipAllowed } from '../src/ip.js';
 import { FileStorage } from '../src/storage/file.js';
-import { activeStatus, type StatusMessage } from '../../shared/schema.js';
+import { activeStatus, repairPrefs, type StatusMessage } from '../../shared/schema.js';
 import { exactLink, matchLinks } from '../../shared/search.js';
 
 const ADMIN = { username: 'admin', password: 'admin-password-123' };
@@ -319,6 +319,90 @@ describe('Admin-IP-Bereiche', () => {
     apps.push(noAdmin);
     expect((await noAdmin.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN })).statusCode).toBe(404);
     expect((await noAdmin.inject('/api/public/home')).statusCode).toBe(200);
+  });
+});
+
+describe('Umgehungen und Sitzungen', () => {
+  const outside = { remoteAddress: '203.0.113.9' };
+
+  it('prüft den Adminbereich auch bei kodierten Pfaden', async () => {
+    const a = await makeApp({ ADMIN_ALLOWED_IPS: '10.0.0.0/8' });
+    for (const url of ['/api/admin/login', '/api/%61dmin/login', '/%61pi/admin/login', '/api/admin/%6cogin', '/api/%61dmin/%']) {
+      const res = await a.inject({ method: 'POST', url, payload: ADMIN, ...outside });
+      expect(res.statusCode, url).toBeGreaterThanOrEqual(400);
+      expect(res.headers['set-cookie'], url).toBeUndefined();
+    }
+    for (const url of ['/%61dmin', '/api/%61dmin/me', '/api/%61dmin/config']) {
+      expect((await a.inject({ url, ...outside })).statusCode, url).toBe(404);
+    }
+    const inside = await a.inject({ method: 'POST', url: '/api/admin/login', payload: ADMIN, remoteAddress: '10.1.2.3' });
+    expect(inside.statusCode).toBe(200);
+  });
+
+  it('beendet Sitzungen, wenn sich das Passwort ändert', async () => {
+    const headers = await login();
+    const same = await makeApp();
+    expect((await same.inject({ url: '/api/admin/me', headers })).statusCode).toBe(200);
+    const changed = await makeApp({ ADMIN_PASSWORD: 'ein-anderes-passwort' });
+    expect((await changed.inject({ url: '/api/admin/me', headers })).statusCode).toBe(401);
+  });
+});
+
+describe('Seitentitel und alte Konfigurationen', () => {
+  it('behält "Startseite" als Titel, entfernt aber den alten Standardwert', async () => {
+    const a = await makeApp();
+    const dir = dirs.at(-1)!;
+    const headers = await login();
+    const title = async () => (await a.inject('/api/public/home')).json().config.branding.pageTitle;
+
+    const { config } = (await a.inject({ url: '/api/admin/config', headers })).json();
+    config.branding.pageTitle = 'Startseite';
+    expect((await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config })).statusCode).toBe(200);
+    expect(await title()).toBe('Startseite');
+
+    // The same file as an old version wrote it, without schemaVersion.
+    const file = path.join(dir, 'config.json');
+    const { schemaVersion, ...old } = JSON.parse(await readFile(file, 'utf8'));
+    expect(schemaVersion).toBe(1);
+    await writeFile(file, JSON.stringify(old));
+    expect(await title()).toBe('');
+
+    const imported = await a.inject({ method: 'POST', url: '/api/admin/import', headers, payload: { app: 'enterpage', version: 1, config: old } });
+    expect(imported.json().config.branding.pageTitle).toBe('');
+  });
+});
+
+describe('CSP der Startseite', () => {
+  it('erlaubt die Prüfung der eigenen Suchmaschine', async () => {
+    const web = await mkdtemp(path.join(tmpdir(), 'enterpage-web-'));
+    dirs.push(web);
+    await writeFile(path.join(web, 'index.html'), '<!doctype html>');
+    const a = await makeApp({ WEB_DIR: web });
+    const headers = await login();
+    const { config } = (await a.inject({ url: '/api/admin/config', headers })).json();
+    config.search = { ...config.search, provider: 'custom', urlTemplate: 'http://suche.example.ch:8090/s?q={query}' };
+    await a.inject({ method: 'PUT', url: '/api/admin/config', headers, payload: config });
+    const csp = String((await a.inject('/')).headers['content-security-policy']);
+    expect(csp).toMatch(/connect-src 'self' [^;]*https:\/\/www\.google\.com[^;]* http:\/\/suche\.example\.ch:8090(;|$)/);
+    expect(String((await a.inject('/api/public/home')).headers['content-security-policy'])).toMatch(/connect-src 'self'(;|$)/);
+  });
+});
+
+describe('repairPrefs', () => {
+  it('verwirft nur ungültige Einträge', () => {
+    const good = { id: 'wiki-1', title: 'Wiki', url: 'https://wiki.example.ch' };
+    const prefs = repairPrefs({
+      name: 'Mia',
+      search: 'altavista',
+      favorites: ['erp', 'nicht gültig', 'dms'],
+      personalLinks: [{ ...good, id: 'x-1', title: '  ' }, good, { ...good, id: 'x-2', url: 'javascript:alert(1)' }],
+      layout: { columns: 9 },
+    });
+    expect(prefs).toMatchObject({ name: 'Mia', search: 'default', favorites: ['erp', 'dms'], personalLinks: [good] });
+    expect(prefs?.layout).toBeUndefined();
+    expect(repairPrefs({ favorites: Array.from({ length: 150 }, (_, i) => `f${i}`) })?.favorites).toHaveLength(150);
+    expect(repairPrefs('kaputt')).toBeNull();
+    expect(repairPrefs(null)).toBeNull();
   });
 });
 

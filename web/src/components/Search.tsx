@@ -24,8 +24,8 @@ const PROBE_TIMEOUT_MS = 4000;
 const PROBE_INTERVAL_MS = 60_000;
 
 /**
- * Checks in the background whether the search engine answers, by loading its favicon.
- * An image request is allowed by the CSP (img-src https:), so no extra rule is needed.
+ * Checks in the background whether the search engine's server answers. Any answer counts, also a 404: the
+ * content can't be read across origins and doesn't matter. The server lists the origin in the CSP (connect-src).
  * null = not known yet (counts as reachable).
  */
 function useReachable(urlTemplate: string): boolean | null {
@@ -39,38 +39,56 @@ function useReachable(urlTemplate: string): boolean | null {
       setReachable(false);
       return;
     }
+    // Browsers block http requests from an https page, so there is no way to check. Opening the search works.
+    const checkable = !(window.location.protocol === 'https:' && origin.startsWith('http:'));
     let cancelled = false;
     let last = 0;
-    let img: HTMLImageElement | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let running: AbortController | null = null;
+    let blocked = false;
 
-    const done = (ok: boolean) => {
+    // Blocked by the CSP: the server redirected elsewhere (so it does answer), or the page still has an
+    // older CSP. Neither means that the search engine is down.
+    const onViolation = (e: SecurityPolicyViolationEvent) => {
+      if (e.effectiveDirective === 'connect-src' && e.blockedURI.startsWith(origin)) blocked = true;
+    };
+    const probe = async () => {
+      if (running) return;
+      last = Date.now();
+      if (!navigator.onLine) return setReachable(false);
+      if (!checkable) return setReachable(true);
+      const ctrl = new AbortController();
+      running = ctrl;
+      blocked = false;
+      const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
+      let ok = true;
+      try {
+        await fetch(`${origin}/favicon.ico`, {
+          mode: 'no-cors',
+          credentials: 'omit',
+          cache: 'no-store',
+          referrerPolicy: 'no-referrer',
+          signal: ctrl.signal,
+        });
+      } catch {
+        // The violation event may arrive just after the error.
+        await new Promise((r) => setTimeout(r, 50));
+        ok = blocked;
+      }
       clearTimeout(timer);
-      if (img) img.onload = img.onerror = null;
-      img = null;
+      running = null;
       if (!cancelled) setReachable(ok);
     };
-    const probe = () => {
-      if (img) return;
-      last = Date.now();
-      if (!navigator.onLine) return done(false);
-      img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      img.onload = () => done(true);
-      img.onerror = () => done(false);
-      timer = setTimeout(() => done(false), PROBE_TIMEOUT_MS);
-      img.src = `${origin}/favicon.ico?_=${last}`;
-    };
-    const onFocus = () => Date.now() - last > PROBE_INTERVAL_MS && probe();
+    const onFocus = () => Date.now() - last > PROBE_INTERVAL_MS && void probe();
+    document.addEventListener('securitypolicyviolation', onViolation);
 
-    probe();
+    void probe();
     window.addEventListener('online', probe);
     window.addEventListener('offline', probe);
     window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
-      if (img) img.onload = img.onerror = null;
+      running?.abort();
+      document.removeEventListener('securitypolicyviolation', onViolation);
       window.removeEventListener('online', probe);
       window.removeEventListener('offline', probe);
       window.removeEventListener('focus', onFocus);

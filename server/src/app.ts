@@ -8,6 +8,7 @@ import rateLimit from '@fastify/rate-limit';
 import secureSession from '@fastify/secure-session';
 import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
+import { SEARCH_PROVIDERS } from '../../shared/schema.js';
 import type { Env } from './env.js';
 import { ipAllowed } from './ip.js';
 import { adminAuthRoutes, adminRoutes } from './routes/admin.js';
@@ -27,6 +28,33 @@ function sameHost(origin: string, host: string | undefined): boolean {
 
 /** Everything that belongs to the admin area: the page and its API. */
 const isAdminPath = (url: string) => url === '/admin' || url.startsWith('/admin/') || url.startsWith('/api/admin');
+
+/**
+ * The router decodes the path before matching, so "/api/%61dmin" reaches "/api/admin".
+ * Check the matched route as well as the decoded path, never only the raw URL.
+ */
+function isAdminRequest(req: FastifyRequest): boolean {
+  if (isAdminPath(req.routeOptions.url ?? '')) return true;
+  const raw = req.url.split('?')[0];
+  try {
+    return isAdminPath(raw) || isAdminPath(decodeURIComponent(raw));
+  } catch {
+    return isAdminPath(raw);
+  }
+}
+
+/** Origins the page may contact to find out whether a search engine answers. */
+function searchOrigins(customTemplate?: string): string[] {
+  const origins = new Set<string>();
+  for (const template of [...Object.values(SEARCH_PROVIDERS), customTemplate]) {
+    try {
+      if (template) origins.add(new URL(template.replace('{query}', 'x')).origin);
+    } catch {
+      /* unusable template: nothing to contact */
+    }
+  }
+  return [...origins];
+}
 
 export async function buildApp(env: Env, storage: Storage, logger: FastifyServerOptions['logger'] = true) {
   const app = Fastify({
@@ -83,11 +111,10 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
 
   // Admin area: only from allowed networks. Others get a plain 404, as if it did not exist.
   app.addHook('onRequest', async (req, reply) => {
-    const url = req.url.split('?')[0];
-    if (!isAdminPath(url)) return;
+    if (!isAdminRequest(req)) return;
     const ranges = env.envAllowedRanges ?? (await store.getAccess()).allowedRanges;
     if (!ipAllowed(ranges, req.ip)) {
-      req.log.warn({ ip: req.ip, url }, 'Admin-Zugriff von nicht erlaubter IP-Adresse');
+      req.log.warn({ ip: req.ip, url: req.url.split('?')[0] }, 'Admin-Zugriff von nicht erlaubter IP-Adresse');
       return reply.code(404).send({ error: 'Nicht gefunden' });
     }
   });
@@ -130,7 +157,10 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
   if (env.admin) {
     // The session cookie exists only for the admin. The start page sets no cookies.
     await app.register(secureSession, {
-      key: createHash('sha256').update(env.SESSION_SECRET ?? randomBytes(32)).digest(),
+      // The credentials are part of the key, so changing them ends all existing sessions.
+      key: createHash('sha256')
+        .update(JSON.stringify([env.SESSION_SECRET ?? randomBytes(32).toString('hex'), env.admin.username, env.admin.password]))
+        .digest(),
       cookieName: 'enterpage_admin',
       expiry: Math.round(env.SESSION_MAX_AGE_HOURS * 3600),
       cookie: {
@@ -174,6 +204,13 @@ export async function buildApp(env: Env, storage: Storage, logger: FastifyServer
       return reply.code(404).send({ error: 'Nicht gefunden' });
     }
     if (!hasWeb) return reply.code(404).send({ error: 'Frontend nicht gebaut' });
+    // The page asks the search engine directly whether it is reachable, which needs its origin in the CSP.
+    // Without a readable config the page still loads, only the custom engine is then missing here.
+    const template = await store.getConfig().then((c) => c.search.urlTemplate, () => undefined);
+    const csp = reply.getHeader('content-security-policy');
+    if (typeof csp === 'string') {
+      reply.header('Content-Security-Policy', csp.replace("connect-src 'self'", `connect-src 'self' ${searchOrigins(template).join(' ')}`));
+    }
     return reply.header('Cache-Control', 'no-cache').type('text/html').send(await readFile(indexFile));
   };
 

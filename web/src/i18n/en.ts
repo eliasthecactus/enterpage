@@ -54,6 +54,7 @@ export const en: Messages = {
     password: 'Password',
     invalidCredentials: 'Wrong username or password',
     loggedOut: 'You have been signed out.',
+    expired: 'Your session has expired. Sign in again, unsaved changes are kept.',
   },
   home: {
     loadFailed: 'The start page could not be loaded.',

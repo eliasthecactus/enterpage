@@ -60,14 +60,14 @@ Der Admin kann das Onboarding abschalten (`features.onboarding`, Standard an). D
   - Enter sucht mit der gewählten Suchmaschine. Die Suche läuft direkt im Browser, der Server sieht die Suchbegriffe nicht.
   - Während der Eingabe erscheinen passende interne Links (Titel, Beschreibung, Stichworte) als Vorschläge. Pfeiltasten wählen aus, Enter öffnet den Link.
   - **Startseite als Suchmaschine:** `/?q=<Begriff>` öffnet die Startseite mit dem Begriff im Suchfeld. Heisst ein Link genau so (Gross-/Kleinschreibung und Akzente egal), öffnet er sich direkt. Passt kein Link und ist die Suchmaschine erreichbar, geht die Suche dorthin weiter, sonst zeigt die Seite die passenden Links. Weitergeleitet wird ohne Verlaufseintrag, "Zurück" landet also nicht wieder auf der Suche. Das Onboarding erscheint dabei nicht. Browser finden die Suchmaschine über `/opensearch.xml` (OpenSearch, Adressen aus `PUBLIC_URL`), Vorschläge für die Adressleiste liefert `/api/public/suggest?q=` (Link-Titel, nach IP-Bereich gefiltert). Einrichtung in Edge: [docs/edge-policy.md](docs/edge-policy.md).
-  - Ist die Suchmaschine nicht erreichbar, durchsucht das Feld nur die Links: Platzhalter "Links durchsuchen", Enter öffnet den ersten Treffer, ohne Treffer erscheint "Keine passenden Links". Geprüft wird im Browser über das Favicon der Suchmaschine (`/favicon.ico`, Zeitlimit 4 Sekunden), beim Laden, bei Netzwechsel und beim Zurückkehren ins Fenster (höchstens einmal pro Minute). Bei einer eigenen URL-Vorlage muss der Suchserver deshalb ein `/favicon.ico` liefern.
+  - Ist die Suchmaschine nicht erreichbar, durchsucht das Feld nur die Links: Platzhalter "Links durchsuchen", Enter öffnet den ersten Treffer, ohne Treffer erscheint "Keine passenden Links". Geprüft wird im Browser mit einer Anfrage an den Suchserver (`/favicon.ico`, Zeitlimit 4 Sekunden), beim Laden, bei Netzwechsel und beim Zurückkehren ins Fenster (höchstens einmal pro Minute). Jede Antwort zählt, auch ein 404. Läuft die Startseite über `https` und die eigene Suchmaschine über `http`, verbietet der Browser die Prüfung, die Suche gilt dann als erreichbar.
 - **Statussektion:**
   - Zeigt aktive Meldungen, sortiert nach Schweregrad (Störung > Warnung > Wartung > Info > Behoben), danach angeheftet, danach nach Datum.
   - Schweregrade: `outage` (Störung, rot), `warning` (gelb), `maintenance` (blau), `info` (neutral), `resolved` (grün).
   - Geplante Meldungen erscheinen erst ab ihrem Beginn, abgelaufene verschwinden automatisch.
   - Störungen sind nie wegklickbar. Andere Meldungen können MA ausblenden, wenn der Admin das erlaubt. Ausgeblendete Meldungen merkt sich der Browser.
   - Die Sektion aktualisiert sich alle 60 Sekunden ohne Neuladen.
-  - Ohne aktive Meldungen erscheint ein dezenter Hinweis "Alle Systeme in Betrieb" (abschaltbar).
+  - Ohne aktive Meldungen erscheint ein dezenter Hinweis "Alle Systeme in Betrieb" (abschaltbar). Ist eine Warnung oder Wartung aktiv und nur ausgeblendet, erscheint er nicht.
 - **Links:** Kategorien als Karten, Links als Liste oder Kacheln, jeweils mit Icon (eigenes Bild, Icon aus der eingebauten Bibliothek, Emoji oder Bild-URL, sonst Favicon der Zieldomain bzw. Initialen), Titel und optionaler Beschreibung. Kategorien haben optional ein eigenes Bild, ein Emoji oder ein Bibliotheks-Icon.
 - **Sichtbarkeit nach IP:** Ein Link oder eine ganze Kategorie kann auf IP-Bereiche beschränkt werden (4.9). Links, die für die eigene IP nicht gelten, liefert der Server gar nicht erst aus. Kategorien, die dadurch leer würden, entfallen ebenfalls.
 - **Favoriten:** Links lassen sich mit einem Stern markieren und erscheinen in der Sektion "Favoriten".
@@ -307,7 +307,7 @@ UserBackup { app: 'enterpage', kind: 'user-settings', version: 1, exportedAt, pr
 | `PUBLIC_URL` | ja (Prod) | `http://localhost:8080` | Haupt-Adresse. Die Seite funktioniert auch unter anderen Adressen. Mit `https` sendet der Server HSTS und das Admin-Cookie nur über HTTPS |
 | `ADMIN_USERNAME` | für Admin | | Benutzername des Admins |
 | `ADMIN_PASSWORD` | für Admin | | mind. 12 Zeichen |
-| `SESSION_SECRET` | für Admin | | mind. 32 Zeichen, verschlüsselt das Admin-Cookie |
+| `SESSION_SECRET` | für Admin | | mind. 32 Zeichen, verschlüsselt das Admin-Cookie. Ändert sich dieser Wert, der Benutzername oder das Passwort, enden alle Sitzungen |
 | `SESSION_MAX_AGE_HOURS` | nein | `8` | Dauer der Admin-Session |
 | `ADMIN_ALLOWED_IPS` | nein | | kommagetrennte IPs/CIDRs, hat Vorrang vor der Liste im Adminbereich |
 | `TRUST_PROXY` | nein | `0` | Anzahl vertrauenswürdiger Proxies für `X-Forwarded-For`. Hinter nginx, Caddy, Traefik oder Azure Container Apps `1`. Kommt `X-Forwarded-For` an, obwohl der Wert `0` ist, warnen Log und Adminbereich |
@@ -368,7 +368,7 @@ Alternativ per Docker: `docker compose up --build`, danach `http://localhost:808
 ### 12.1 Releases und automatische Updates
 
 - **Release** (`.github/workflows/release.yml`): bei einem Tag `vX.Y.Z`, jeden Montag automatisch und von Hand. Veröffentlicht das Image nach GHCR (`X.Y.Z`, `X.Y`, `latest`, amd64 und arm64, mit SBOM und Herkunftsnachweis) und ein GitHub-Release mit Linux-Paket und SHA-256.
-- **Wöchentlicher Lauf:** Gibt es seit dem letzten Release neue Commits, entsteht eine neue Patch-Version. Sonst wird die bestehende Version auf frischem Basisimage neu gebaut, damit OS-Patches trotzdem ankommen.
+- **Wöchentlicher Lauf:** Gibt es seit dem letzten Release neue Commits, entsteht nach grünen Tests eine neue Patch-Version. Fehlt zu einem Tag das Release, weil ein Lauf abgebrochen ist, wird es nachgeholt. Sonst wird die bestehende Version auf frischem Basisimage neu gebaut, damit OS-Patches trotzdem ankommen.
 - **Dependabot** (`.github/dependabot.yml`): wöchentlich npm, GitHub Actions und Basisimage. Patch- und Minor-Updates werden nach grüner CI automatisch gemergt, Major-Updates bleiben als Pull Request offen.
 - **Server:**
   - Linux ohne Docker: täglicher systemd-Timer mit Prüfsumme, Health-Check auf die neue Version und automatischem Rollback.

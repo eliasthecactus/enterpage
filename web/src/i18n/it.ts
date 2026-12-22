@@ -54,6 +54,7 @@ export const it: Messages = {
     password: 'Password',
     invalidCredentials: 'Nome utente o password errati',
     loggedOut: 'Sei stato disconnesso.',
+    expired: 'La sessione è scaduta. Accedi di nuovo, le modifiche non salvate vengono mantenute.',
   },
   home: {
     loadFailed: 'Impossibile caricare la pagina iniziale.',

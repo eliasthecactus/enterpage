@@ -79,7 +79,12 @@ export const SEARCH_PROVIDERS = {
   duckduckgo: 'https://duckduckgo.com/?q={query}',
 } as const;
 
+/** Raised when stored configs need a migration (see migrateConfig on the server). */
+export const CONFIG_SCHEMA_VERSION = 1;
+
 export const siteConfigSchema = z.object({
+  /** 0: written before this field existed. */
+  schemaVersion: z.number().int().nonnegative().default(0),
   revision: z.number().int().nonnegative().default(0),
   branding: z
     .object({
@@ -185,11 +190,43 @@ export const userPrefsSchema = z.object({
   language: languagePref.default('auto'),
   search: userSearchChoice.default('default'),
   layout: userLayoutSchema.optional(),
-  favorites: z.array(id).max(100).default([]),
+  /** Collapsed categories. Unset: as in the layout. */
+  collapsed: z.array(id).max(200).optional(),
+  /** As many as there can be links, so marking one more never makes the settings invalid. */
+  favorites: z.array(id).max(5000).default([]),
   personalLinks: z.array(personalLinkSchema).max(50).default([]),
   dismissedStatus: z.array(id).max(200).default([]),
 });
 export type UserPrefs = z.infer<typeof userPrefsSchema>;
+
+/**
+ * Reads stored settings and drops only what is invalid: single list entries where possible,
+ * otherwise the field. One bad value must not cost people all their settings.
+ */
+export function repairPrefs(raw: unknown): UserPrefs | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const data = structuredClone(raw) as Record<string, unknown>;
+  // Every round removes something, so this ends. The first round is enough in most cases.
+  for (let round = 0; round < 10; round++) {
+    const parsed = userPrefsSchema.safeParse(data);
+    if (parsed.success) return parsed.data;
+    const badItems = new Map<string, Set<number>>();
+    for (const { path } of parsed.error.issues) {
+      const [field, index] = path;
+      if (typeof field !== 'string') return null;
+      if (Array.isArray(data[field]) && typeof index === 'number') {
+        badItems.set(field, (badItems.get(field) ?? new Set()).add(index));
+      } else {
+        delete data[field];
+      }
+    }
+    for (const [field, bad] of badItems) {
+      const list = data[field];
+      if (Array.isArray(list)) data[field] = list.filter((_, i) => !bad.has(i));
+    }
+  }
+  return null;
+}
 
 /** File format of the personal backup (export/import in the settings). */
 export const userBackupSchema = z.object({

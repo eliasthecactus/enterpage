@@ -54,6 +54,7 @@ export const fr: Messages = {
     password: 'Mot de passe',
     invalidCredentials: "Nom d'utilisateur ou mot de passe incorrect",
     loggedOut: 'Vous avez été déconnecté.',
+    expired: 'Votre session a expiré. Reconnectez-vous, les modifications non enregistrées sont conservées.',
   },
   home: {
     loadFailed: "La page d'accueil n'a pas pu être chargée.",

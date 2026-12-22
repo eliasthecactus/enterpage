@@ -5,7 +5,7 @@ import { currentAdmin, requireAdmin, verifyAdmin } from '../auth.js';
 import type { Env } from '../env.js';
 import { collectIcons, findFavicon, ICON_MAX_BYTES, iconKey, IconError, isIconId, saveIcon, sniffImage, usedIcons } from '../icons.js';
 import { ipAllowed, parseRanges } from '../ip.js';
-import type { Store } from '../store.js';
+import { migrateConfig, type Store } from '../store.js';
 import type { Storage } from '../storage/types.js';
 import { ASSET_NAMES } from './api.js';
 
@@ -215,7 +215,7 @@ export async function adminRoutes(app: FastifyInstance, opts: { env: Env; store:
   app.post('/api/admin/import', { bodyLimit: 20 * 1024 * 1024 }, async (req, reply) => {
     const parsed = exportSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Keine gültige enterpage-Exportdatei' });
-    const config = siteConfigSchema.parse(parsed.data.config);
+    const config = migrateConfig(siteConfigSchema.parse(parsed.data.config));
     const status = parsed.data.status.map((raw) => {
       const r = raw as Partial<StatusMessage>;
       const input = statusInputSchema.parse(raw);
